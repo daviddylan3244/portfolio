@@ -13,7 +13,7 @@ const PAD = GAP / 2;
 const MAX_EDGE = 4096;
 
 // Keep in sync with EXCLUDED_PHOTOS in Clothing.js.
-const EXCLUDED_PHOTOS = [4, 47, 50, 78, 110, 126, 208];
+const EXCLUDED_PHOTOS = [4, 47, 50, 78, 110, 126, 208, 239];
 // 177 has neither small nor Large file.
 const MISSING_PHOTOS = [177];
 
