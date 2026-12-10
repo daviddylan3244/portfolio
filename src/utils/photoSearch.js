@@ -133,7 +133,7 @@ const isNumericToken = (token) => /^\d+$/.test(token);
 const tokenHitsWord = (token, word, allowFuzzy) => {
     if (!token || !word) return false;
     if (word === token || word.startsWith(token)) return true;
-    if (!isNumericToken(token) && word.includes(token)) return true;
+    if (!isNumericToken(token) && token.length >= 4 && word.includes(token)) return true;
     if (!allowFuzzy) return false;
     if (token.charAt(0) !== word.charAt(0)) return false;
     const limit = fuzzyLimit(Math.max(token.length, word.length));
@@ -144,7 +144,7 @@ const tokenHitsWord = (token, word, allowFuzzy) => {
 
 const tokenHitsRecord = (token, record) => {
     if (!token) return true;
-    if (!isNumericToken(token) && record.haystack.includes(token)) return true;
+    if (!isNumericToken(token) && token.length >= 4 && record.haystack.includes(token)) return true;
     for (let i = 0; i < record.words.length; i += 1) {
         if (tokenHitsWord(token, record.words[i], false)) return true;
     }
@@ -164,12 +164,16 @@ export function buildPhotoSearchIndex(library, infoByNumber, excluded) {
         const autoTags = automaticTagsFor(info);
         const jsonTags = Array.isArray(info.tags) ? info.tags : [];
         const tags = uniqueTags([...jsonTags, ...autoTags]);
+        const bwAliases = tags.some((tag) => /^b&w/i.test(String(tag).trim()))
+            ? ['black and white', 'monochrome']
+            : [];
         const fields = [
             info.title,
             info.year,
             info.details,
             info.description,
             ...tags,
+            ...bwAliases,
         ];
         const haystack = fold(fields.filter(Boolean).join(' '));
         return [{
@@ -178,7 +182,7 @@ export function buildPhotoSearchIndex(library, infoByNumber, excluded) {
             tags,
             haystack,
             words: wordsOf(haystack),
-            tagWords: wordsOf(tags.join(' ')),
+            tagWords: wordsOf([...tags, ...bwAliases].join(' ')),
         }];
     });
 }
