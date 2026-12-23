@@ -6,6 +6,7 @@ import photoManifest from '../data/photo-manifest.json';
 import photoInfo from '../data/photo-info.json';
 import { createTextReveal, setMarkedText } from '../utils/textReveal';
 import { buildPhotoSearchIndex, searchPhotos } from '../utils/photoSearch';
+import { createPhotoZoom } from '../utils/photoZoom';
 import searchGlass from '../assets/searchglass.png';
 
 const ASPECT_BY_NUMBER = new Map(
@@ -1214,7 +1215,7 @@ function Clothing() {
                 smallsInFlight += 1;
                 decodePromises.set(
                     key,
-                    loadDecodedImage(item.src, { priority: 'high' })
+                    loadDecodedImage(item.src, { priority: 'low' })
                         .then((loaded) => {
                             const spec = {
                                 ...item,
@@ -2124,7 +2125,11 @@ function Clothing() {
                 pumpAgain = true;
                 return;
             }
-            const pending = collectDecodeQueue().slice(0, DECODE_CONCURRENCY);
+            // An opened photo gets the connection first. The gallery only keeps a
+            // trickle going when it is about to run out of photos to show.
+            const opening = galleryBands.some((band) => band.largeLoading);
+            if (opening && readyPoolCount() >= photosPerRow() * 2) return;
+            const pending = collectDecodeQueue().slice(0, opening ? 2 : DECODE_CONCURRENCY);
             if (!pending.length) {
                 if (smallsInFlight === 0 && readyPoolCount() >= readyPoolMin()) prefetchUpcomingLarge();
                 return;
@@ -3692,16 +3697,15 @@ function Clothing() {
             el.setAttribute('role', 'button');
             el.setAttribute('aria-label', 'Open image');
             el.addEventListener('pointerdown', (event) => {
-                scheduleLarge(slot.spec, 'pointerdown');
                 if (event.pointerType === 'touch') {
                     slot.tapX = event.clientX;
                     slot.tapY = event.clientY;
                     slot.touchId = event.pointerId;
+                    // A finger may only be scrolling. The big file waits for the tap.
+                    return;
                 }
-            });
-            el.addEventListener('touchstart', () => {
                 scheduleLarge(slot.spec, 'pointerdown');
-            }, { passive: true });
+            });
             el.addEventListener('pointerup', (event) => {
                 if (event.pointerType !== 'touch') return;
                 const dx = Math.abs(event.clientX - slot.tapX);
@@ -5609,8 +5613,10 @@ function Clothing() {
                 const near = rect.bottom > -margin && rect.top < margin * 2;
                 if (near && !band.largeOn && !band.largeLoading) {
                     band.largeLoading = true;
-                    loadLarge(band.spec, { priority: 'low', reason: 'open' }).then((image) => {
+                    abortOtherLarges(band.spec.srcFull);
+                    loadLarge(band.spec, { priority: 'high', reason: 'open' }).then((image) => {
                         band.largeLoading = false;
+                        if (!cancelled) pumpSmalls();
                         if (!image || !galleryBands.includes(band) || band.closing) return;
                         const box = band.el.getBoundingClientRect();
                         const stillNear = box.bottom > -viewHeight() && box.top < viewHeight() * 2;
@@ -5679,6 +5685,7 @@ function Clothing() {
             bandEl.className = 'stream-mobile-band';
             const photoEl = document.createElement('div');
             photoEl.className = 'stream-mobile-photo';
+            photoZoom.watch(photoEl);
             const small = document.createElement('img');
             small.alt = '';
             small.draggable = false;
@@ -5798,6 +5805,7 @@ function Clothing() {
                 spec,
             };
             bindItem(slot);
+            photoZoom.watch(el);
             slot.photoH = pos.photoH || itemHeight;
             slot.searchBorder = pos.border || 0;
             el.style.width = `${pos.width}px`;
@@ -6413,6 +6421,7 @@ function Clothing() {
             bandEl.className = 'stream-search-band';
             const photoEl = document.createElement('div');
             photoEl.className = 'stream-mobile-photo stream-band-photo';
+            photoZoom.watch(photoEl);
             const small = document.createElement('img');
             small.alt = '';
             small.draggable = false;
@@ -6895,6 +6904,43 @@ function Clothing() {
         };
         document.addEventListener('click', swallowGhostClick, true);
         document.addEventListener('keydown', onKeyDown);
+
+        // Two fingers on an opened photo zoom that photo, never the page.
+        const openedPhotoUnder = (touches) => {
+            if (viewer) {
+                if (viewer.phase !== 'open' || viewer.departures.length) return null;
+                const box = activeFlyer.body.getBoundingClientRect();
+                const inside = Array.from(touches).some((touch) => (
+                    touch.clientX >= box.left
+                    && touch.clientX <= box.right
+                    && touch.clientY >= box.top
+                    && touch.clientY <= box.bottom
+                ));
+                return inside ? { frame: activeFlyer.body, spec: viewer.spec } : null;
+            }
+            for (let i = 0; i < touches.length; i += 1) {
+                const { target } = touches[i];
+                const photoEl = target.closest && target.closest('.stream-mobile-photo');
+                const band = photoEl
+                    && [...galleryBands, ...searchBands].find((item) => item.photoEl === photoEl);
+                if (band && !band.closing) return { frame: photoEl, spec: band.spec };
+                const tile = target.closest
+                    && target.closest('.stream-search-board.is-stacked .stream-item');
+                const slot = tile && searchPool.find((item) => item.el === tile);
+                if (slot) return { frame: tile, spec: slot.spec };
+            }
+            return null;
+        };
+        const photoZoom = createPhotoZoom({
+            reducedMotion,
+            findPhoto: openedPhotoUnder,
+            loadSharp: (spec) => loadLarge(spec, { priority: 'high', reason: 'open' }),
+            onOpen: () => {
+                cancelMobileOpenScroll();
+                cancelSearchBandScroll();
+            },
+        });
+        photoZoom.watch(overlay);
         if (searchForm) {
             searchForm.addEventListener('submit', onSearchSubmit);
         }
@@ -7180,6 +7226,7 @@ function Clothing() {
             if (scrollFrame) cancelAnimationFrame(scrollFrame);
             if (postCloseFrame) cancelAnimationFrame(postCloseFrame);
             unlockScroll();
+            photoZoom.destroy();
             section.replaceChildren();
             destroySearchBoard();
             if (menuEl) {
