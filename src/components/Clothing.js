@@ -66,6 +66,23 @@ let introPlayedThisVisit = false;
 
 // One slow frame (close cleanup, decode, etc.) must not leap the rows.
 const MAX_FRAME_SECONDS = 1 / 32;
+// A drifting photo is handed to the browser as one long, straight glide, so it
+// keeps moving evenly while this code is busy. That takes longer than any
+// photo needs to cross the screen.
+const GLIDE_SECONDS = 30;
+// A glide with less than this left is started again.
+const GLIDE_RENEW_SECONDS = 6;
+// How far this code and a glide may disagree before the glide starts again.
+const GLIDE_SLACK_PX = 0.25;
+// After a stop longer than this, such as leaving the page and coming back, the
+// photos carry on from where they were instead of catching up.
+const GLIDE_CATCH_UP_SECONDS = 2;
+// While the page stays in one spot, a row waiting off screen gets new photos
+// this often, so every photo stays in the mix.
+const WAITING_ROW_SECONDS = 3;
+const CAN_GLIDE = typeof document !== 'undefined'
+    && !!document.timeline
+    && typeof Element.prototype.animate === 'function';
 
 // Future: each item's speed = baseSpeed * (1 ± this). 0.25 => about ±25%.
 const SPEED_VARIATION = 0;
@@ -695,6 +712,21 @@ function Clothing() {
         let running = false;
         let inView = true;
         let lastTime = 0;
+        // True while the browser is carrying the photos. Only rows driftFrom to
+        // driftTo move; the ones further away wait where they are.
+        let gliding = false;
+        let glideScale = 1;
+        let driftFrom = 0;
+        let driftTo = -1;
+        let timelineShift = 0;
+        const rowDrifts = (row, from = driftFrom, to = driftTo) => (
+            (row >= from && row <= to) || introEntering.has(row)
+        );
+        // Rows that have been on the screen since they were filled. They get new
+        // photos once they leave it.
+        const seenRows = new Set();
+        let seenFrom = 0;
+        let seenTo = -1;
         let viewportWidth = 0;
         let itemHeight = 0;
         let rowGapPx = 0;
@@ -1328,11 +1360,10 @@ function Clothing() {
         };
 
         const imgOwnedByOtherSlot = (img, exceptSlot) => {
-            if (!img || !img.parentNode) return false;
+            const holder = img && img.parentNode;
+            if (!holder) return false;
             for (let i = 0; i < pool.length; i += 1) {
-                const other = pool[i];
-                if (other === exceptSlot) continue;
-                if (other.el === img.parentNode) return true;
+                if (pool[i].el === holder && pool[i] !== exceptSlot) return true;
             }
             return false;
         };
@@ -1441,11 +1472,13 @@ function Clothing() {
         };
 
         const readyPoolCount = () => {
+            // Asked many times a second, so the tiles are looked up, not searched.
             const occupied = occupiedKeys();
+            const tiles = new Set(pool.map((slot) => slot.el));
             let count = 0;
             decodedSpecs.forEach((spec, key) => {
-                if (occupied.has(key)) return;
-                if (specIsReady(spec, null)) count += 1;
+                if (occupied.has(key) || !spec?.img || tiles.has(spec.img.parentNode)) return;
+                if (spec.img.naturalWidth) count += 1;
             });
             return count;
         };
@@ -1543,18 +1576,70 @@ function Clothing() {
             return galleryBands.some(match) || closingBands.some(match);
         };
 
-        const paint = (slot) => {
+        const tileTransform = (slot, x) => {
             const sway =
                 SWAY_AMOUNT_PX === 0
                     ? 0
                     : Math.sin(slot.swayPhase) * SWAY_AMOUNT_PX;
             const scale = slot.scale || 1;
-            const transform = `translate3d(${slot.x}px, ${sway}px, 0) scale(${scale})`;
+            return `translate3d(${x}px, ${sway}px, 0) scale(${scale})`;
+        };
+
+        // A photo that is being opened or closed is placed frame by frame, so
+        // it lines up exactly with the enlarged one.
+        const canGlide = (slot) => (
+            gliding
+            && !slot.frozen
+            && !slot.search
+            && slot.speed > 0
+            && rowDrifts(slot.row)
+            && !slotIsHeld(slot)
+        );
+
+        const endGlide = (slot) => {
+            if (!slot.glide) return;
+            slot.glide.animation.cancel();
+            slot.glide = null;
+            slot.paintedTransform = '';
+        };
+
+        const keepGliding = (slot) => {
+            const { glide } = slot;
+            const speed = slot.speed * glideScale;
+            if (glide) {
+                const seconds = (lastTime - glide.since) / 1000;
+                const isAt = glide.fromX + glide.speed * seconds;
+                if (
+                    glide.speed === speed
+                    && Math.abs(isAt - slot.x) < GLIDE_SLACK_PX
+                    && seconds < GLIDE_SECONDS - GLIDE_RENEW_SECONDS
+                ) return;
+                glide.animation.cancel();
+            }
+            const from = tileTransform(slot, slot.x);
+            const to = tileTransform(slot, slot.x + speed * GLIDE_SECONDS);
+            slot.el.style.transform = from;
+            const animation = slot.el.animate(
+                [{ transform: from }, { transform: to }],
+                { duration: GLIDE_SECONDS * 1000, easing: 'linear', fill: 'forwards' }
+            );
+            // The same clock as slot.x, so all photos in a row stay in step.
+            animation.startTime = lastTime + timelineShift;
+            slot.glide = { animation, fromX: slot.x, since: lastTime, speed };
+        };
+
+        const paint = (slot) => {
             slot.paintedX = slot.x;
             slot.paintedWriter = positionWriter;
-            if (slot.paintedTransform !== transform) {
-                slot.paintedTransform = transform;
-                slot.el.style.transform = transform;
+            if (canGlide(slot)) {
+                keepGliding(slot);
+            } else {
+                endGlide(slot);
+                const transform = tileTransform(slot, slot.x);
+                if (slot.paintedTransform !== transform) {
+                    slot.paintedTransform = transform;
+                    slot.el.style.transform = transform;
+                }
             }
             // Only a live search fade owns opacity. The intro and normal drift
             // keep the usual paint.
@@ -1676,6 +1761,7 @@ function Clothing() {
                 releaseReserved(slot.spec);
             }
             if (slot.labelEl && slot.labelEl.parentNode) slot.labelEl.remove();
+            endGlide(slot);
             if (slot.el && slot.el.parentNode) slot.el.remove();
             const index = pool.indexOf(slot);
             if (index >= 0) pool.splice(index, 1);
@@ -1887,8 +1973,7 @@ function Clothing() {
             }
         };
 
-        const coverLiveRows = () => {
-            const { first, last } = visibleBounds();
+        const coverLiveRows = ({ first, last } = visibleBounds()) => {
             const from = Math.max(0, first - 1);
             const to = last + 1;
             for (let index = from; index <= to; index += 1) {
@@ -2060,6 +2145,8 @@ function Clothing() {
 
         const collectDecodeQueue = () => {
             const pending = [];
+            // Every photo is loaded, so nothing is left to ask for.
+            if (decodedSpecs.size >= STREAM_LIBRARY.length) return pending;
             const seen = new Set();
             const add = (item) => {
                 const key = photoKey(item);
@@ -3759,6 +3846,7 @@ function Clothing() {
                 const slot = pool[i];
                 if (rowIndex != null && slot.row !== rowIndex) continue;
                 if (slotIsLive(slot)) continue;
+                endGlide(slot);
                 releaseReserved(slot.spec);
                 pool.splice(i, 1);
             }
@@ -4176,9 +4264,11 @@ function Clothing() {
             for (let i = pool.length - 1; i >= 0; i -= 1) {
                 if (pool[i].row !== index) continue;
                 if (pool[i] === hoverSlot) hoverSlot = null;
+                endGlide(pool[i]);
                 releaseReserved(pool[i].spec);
                 pool.splice(i, 1);
             }
+            seenRows.delete(index);
             releaseRow(rowEl);
             rows[index] = null;
             rowEpoch[index] = (rowEpoch[index] || 0) + 1;
@@ -4270,20 +4360,62 @@ function Clothing() {
         let mountedKey = '';
         let mountedSpan = '';
         let aheadToken = 0;
+        // How many rows stay ready above and below the screen. Very wide rows use
+        // up the photos sooner, so they get fewer.
+        const nearbyRows = (onScreen) => {
+            const perScreen = Math.max(onScreen, Math.ceil(viewHeight() / Math.max(1, stridePx())));
+            const spare = STREAM_LIBRARY.length - perScreen * photosPerRow() - readyPoolMin();
+            const total = Math.max(2, Math.floor(spare / photosPerRow()));
+            const below = Math.max(1, Math.min(perScreen * 2, Math.round(total * 0.65)));
+            return { below, above: Math.max(1, Math.min(perScreen, total - below)) };
+        };
+
         const mountRange = () => {
             const { first, last } = visibleBounds();
             const aheadRows = lookaheadRows();
-            const to = last + aheadRows;
             mountedSpan = `${first}:${last}`;
             mountedKey = mountedSpan;
-            growSection(to);
-            // Unload every off-screen row before filling the destination. A
-            // short jump used to keep a full screen of old rows, and those
-            // rows held every decoded photo, so the rows that entered stayed blank.
-            for (let index = 0; index < rows.length; index += 1) {
-                if (!rows[index]) continue;
-                if (index < first || index > last) removeRow(index);
+            growSection(last + aheadRows);
+            // A row that was on the screen gets new photos when it leaves. Nearby
+            // rows nobody has seen yet are left alone: rebuilding those as well,
+            // each time a row crossed the edge, made scrolling stutter. Rows
+            // further away are unloaded.
+            for (let index = Math.min(seenFrom, first); index <= Math.max(seenTo, last); index += 1) {
+                seenRows.add(index);
             }
+            seenFrom = first;
+            seenTo = last;
+            const { above, below } = nearbyRows(last - first + 1);
+            const from = first - above;
+            const to = last + Math.min(aheadRows, below);
+            const past = [];
+            const ahead = [];
+            for (let index = 0; index < rows.length; index += 1) {
+                if (!rows[index] || (index >= first && index <= last)) continue;
+                if (seenRows.has(index) || index < from || index > to) removeRow(index);
+                else if (scrollDir < 0 ? index > last : index < first) past.push(index);
+                else ahead.push(index);
+            }
+            // When loaded photos run short, the rows already scrolled past give
+            // theirs to the rows coming up, and those give theirs to the screen.
+            const missing = (start, end) => {
+                let count = 0;
+                for (let index = Math.max(0, start); index <= end; index += 1) {
+                    if (!rowIsCovered(index)) count += 1;
+                }
+                return count;
+            };
+            const giveUp = (nearby, wanted) => {
+                const away = (index) => Math.max(first - index, index - last);
+                nearby.sort((a, b) => away(b) - away(a));
+                while (nearby.length && readyPoolCount() <= (wanted + 1) * photosPerRow()) {
+                    removeRow(nearby.shift());
+                }
+            };
+            const onScreen = missing(first, last);
+            const next = scrollDir < 0 ? missing(from, first - 1) : missing(last + 1, to);
+            giveUp(past, onScreen + next);
+            if (onScreen) giveUp(ahead, onScreen);
             for (let index = first; index <= last; index += 1) ensureRow(index);
             if (last + 1 <= to && readyPoolCount() > photosPerRow()) ensureRow(last + 1);
             const token = aheadToken + 1;
@@ -4291,18 +4423,31 @@ function Clothing() {
             const restFrom = last + 2;
             const fillAhead = (start) => {
                 if (cancelled || token !== aheadToken || searchActive) return;
+                // Rows that are ready only need to be in the right place.
+                let next = start;
+                for (; next <= to && rowIsCovered(next); next += 1) placeRow(next);
+                if (next > to) return;
                 if (readyPoolCount() <= photosPerRow()) {
                     if (decodedSpecs.size < STREAM_LIBRARY.length - 2) {
-                        window.setTimeout(() => fillAhead(start), 120);
+                        window.setTimeout(() => fillAhead(next), 120);
                     }
                     return;
                 }
-                const end = Math.min(to, start + 1);
-                for (let index = start; index <= end; index += 1) ensureRow(index);
+                const end = Math.min(to, next + 1);
+                for (let index = next; index <= end; index += 1) ensureRow(index);
                 if (end < to) window.setTimeout(() => fillAhead(end + 1), 0);
             };
             if (restFrom <= to) window.setTimeout(() => fillAhead(restFrom), 0);
+            const fillAbove = (start) => {
+                if (cancelled || token !== aheadToken || searchActive) return;
+                let index = start;
+                for (; index >= Math.max(0, from) && rowIsCovered(index); index -= 1) placeRow(index);
+                if (index < Math.max(0, from) || readyPoolCount() <= photosPerRow()) return;
+                ensureRow(index);
+                window.setTimeout(() => fillAbove(index - 1), 0);
+            };
             if (first > 0 && readyPoolCount() > photosPerRow()) ensureRow(first - 1);
+            if (first > 1) window.setTimeout(() => fillAbove(first - 2), 0);
             pumpSmalls();
             const keep = new Set();
             pool.forEach((slot) => {
@@ -4609,10 +4754,39 @@ function Clothing() {
             });
         };
 
+        // Puts every photo down where it is, for a pause or a search.
+        const restGlides = () => {
+            if (!gliding) return;
+            gliding = false;
+            pool.forEach((slot) => {
+                if (slot.glide) paint(slot);
+            });
+        };
+
+        // The photos in rows waiting off screen are out of the mix. While the page
+        // stays in one spot, those rows take turns getting new ones.
+        let waitingRowAt = 0;
+        let waitingTurn = 0;
+        const refreshWaitingRow = (now) => {
+            if (now - Math.max(waitingRowAt, lastScrollT) < WAITING_ROW_SECONDS * 1000) return;
+            waitingRowAt = now;
+            if (viewer || searchActive || introPlan.size || introEntering.size) return;
+            const waiting = [];
+            for (let index = 0; index < rows.length; index += 1) {
+                if (rows[index] && !rowDrifts(index) && !rowPending.has(index)) waiting.push(index);
+            }
+            if (!waiting.length || readyPoolCount() <= 2 * photosPerRow()) return;
+            waitingTurn = (waitingTurn + 1) % waiting.length;
+            const index = waiting[waitingTurn];
+            removeRow(index);
+            ensureRow(index);
+        };
+
         const tick = (now) => {
             if (!running) return;
             positionWriter = 'tick';
-            const dt = lastTime ? Math.min(MAX_FRAME_SECONDS, (now - lastTime) / 1000) : 0;
+            const sinceLast = lastTime ? (now - lastTime) / 1000 : 0;
+            const dt = Math.min(MAX_FRAME_SECONDS, sinceLast);
             lastTime = now;
             const holdGalleryDrift = gallerySearchFrozen;
             const closing = viewer && viewer.phase === 'closing';
@@ -4626,7 +4800,9 @@ function Clothing() {
                 if (!closing && !holdGalleryDrift) purgeDeadSlots();
 
                 const motionScale = reducedMotion ? REDUCED_MOTION_SPEED_SCALE : 1;
-                if (motionScale > 0 && dt > 0 && !holdGalleryDrift) {
+                const drifting = motionScale > 0 && dt > 0 && !holdGalleryDrift;
+                if (!motionScale || holdGalleryDrift) restGlides();
+                if (drifting) {
                     if (
                         searchReturnFadeAt
                         && process.env.NODE_ENV !== 'production'
@@ -4636,10 +4812,25 @@ function Clothing() {
                         });
                         searchReturnFadeAt = 0;
                     }
+                    // A gliding row moved on for the whole time since the last frame.
+                    const glideDt = sinceLast < GLIDE_CATCH_UP_SECONDS ? sinceLast : dt;
+                    const wasGliding = gliding;
+                    const wasFrom = driftFrom;
+                    const wasTo = driftTo;
+                    const bounds = visibleBounds();
+                    driftFrom = bounds.first - 1;
+                    driftTo = bounds.last + 1;
+                    timelineShift = CAN_GLIDE ? document.timeline.currentTime - now : 0;
+                    gliding = CAN_GLIDE;
+                    glideScale = motionScale;
                     for (let i = 0; i < pool.length; i += 1) {
                         const slot = pool[i];
-                        if (slot.frozen) continue;
-                        slot.x += slot.speed * motionScale * dt;
+                        if (slot.frozen || !rowDrifts(slot.row)) {
+                            if (slot.glide) paint(slot);
+                            continue;
+                        }
+                        const moved = wasGliding && rowDrifts(slot.row, wasFrom, wasTo) ? glideDt : dt;
+                        slot.x += slot.speed * motionScale * moved;
                         if (SWAY_SPEED) slot.swayPhase += SWAY_SPEED * dt;
                         if (
                             slot.x > viewportWidth
@@ -4657,7 +4848,8 @@ function Clothing() {
                         paint(slot);
                     }
                     retireExitedTiles();
-                    coverLiveRows();
+                    coverLiveRows(bounds);
+                    refreshWaitingRow(now);
                     pinSearchFadeSweep(now);
                 } else if (viewer) {
                     paint(viewer.slot);
@@ -4693,6 +4885,7 @@ function Clothing() {
         };
 
         const pause = () => {
+            restGlides();
             running = false;
             lastTime = 0;
             if (rafId) cancelAnimationFrame(rafId);
@@ -7016,7 +7209,11 @@ function Clothing() {
         );
         intersection.observe(section);
 
-        const onVisibility = () => syncPlayback();
+        const onVisibility = () => {
+            // Glides would carry on in a hidden tab and leave the rows empty.
+            if (document.hidden) pause();
+            else syncPlayback();
+        };
         document.addEventListener('visibilitychange', onVisibility);
 
         let scrollFrame = 0;
