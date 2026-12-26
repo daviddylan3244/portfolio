@@ -128,4 +128,75 @@ body {
   background-repeat: no-repeat;
   background-attachment: fixed;
   background-size: cover;
+}
+
+/* A sideways iPhone in a browser that keeps the page clear of the notch: the
+   page is wider by that strip and stays scrolled past it (pastNotch.js). A page
+   covers the strip as well, so its background has no edge there and its title
+   is in the middle of all that can be seen. On Photography only the rows and
+   the top bar do (Clothing.css). */
+html.is-past-notch {
+  box-sizing: content-box;
+  width: 100%;
+  padding-left: var(--notch);
+  touch-action: pan-y pinch-zoom;
+}
+
+html.is-past-notch.is-zoomed {
+  touch-action: auto;
+}
+
+.is-past-notch #root > :not(.clothing-container) {
+  width: calc(100% + var(--notch));
+  margin-left: calc(-1 * var(--notch));
+}
+
+/* What such a browser paints in that strip itself is the body's plain color and
+   nothing else. So sideways the body has the color its page has at the side,
+   and beside a notch the page starts from exactly that color and eases into its
+   own background: no line where the strip ends, whoever paints it. */
+@media (orientation: landscape) and (max-width: 1024px) and (max-height: 500px) {
+  html {
+    --side-rgb: 74, 64, 54;
+  }
+
+  html:has(.landing-container) {
+    --side-rgb: 150, 114, 77;
+  }
+
+  html:has(.bg-level-3) {
+    --side-rgb: 41, 35, 28;
+  }
+
+  body {
+    background-color: rgb(var(--side-rgb));
+  }
+
+  /* These pages cover it with a background of their own. */
+  body:has(.landing-container),
+  body:has(.bg-level-3) {
+    background-image: none;
+  }
+}
+
+.has-notch {
+  --notch-fade: linear-gradient(
+    90deg,
+    rgb(var(--side-rgb)) var(--notch, 0px),
+    rgba(var(--side-rgb), 0.9) calc(var(--notch, 0px) + 11%),
+    rgba(var(--side-rgb), 0.73) calc(var(--notch, 0px) + 19%),
+    rgba(var(--side-rgb), 0.5) calc(var(--notch, 0px) + 27%),
+    rgba(var(--side-rgb), 0.27) calc(var(--notch, 0px) + 36%),
+    rgba(var(--side-rgb), 0.1) calc(var(--notch, 0px) + 44%),
+    rgba(var(--side-rgb), 0) calc(var(--notch, 0px) + 55%)
+  );
+}
+
+.has-notch .portfolio-container,
+.has-notch .page-transition {
+  background-image: var(--notch-fade);
+}
+
+.has-notch .bg-level-3:not(.clothing-container) {
+  background-image: var(--notch-fade), var(--bg-level-3-image);
 } 

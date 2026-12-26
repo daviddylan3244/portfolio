@@ -37,7 +37,9 @@
 
 .header-nav {
   position: absolute;
-  left: var(--menu-inset);
+  /* The words are as far from the left side as the search is from the right
+     one, so the padding of their buttons doesn't count. */
+  left: calc(var(--menu-inset) - 12px);
   top: calc(var(--menu-inset) + env(safe-area-inset-top, 0px));
   transform: none;
   display: flex;
@@ -122,6 +124,13 @@
 @media (max-width: 767px) {
   .header-nav {
     display: none;
+  }
+}
+
+/* A phone held sideways is wide enough for the menu, also a small one. */
+@media (orientation: landscape) and (max-width: 767px) and (max-height: 500px) {
+  .header-nav {
+    display: flex;
   }
 }
 

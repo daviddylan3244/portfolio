@@ -7,6 +7,7 @@ import photoInfo from '../data/photo-info.json';
 import { createTextReveal, setMarkedText } from '../utils/textReveal';
 import { buildPhotoSearchIndex, searchPhotos } from '../utils/photoSearch';
 import { createPhotoZoom } from '../utils/photoZoom';
+import { fitPastNotch, notch, phoneIsSideways } from '../utils/pastNotch';
 import searchGlass from '../assets/searchglass.png';
 
 const ASPECT_BY_NUMBER = new Map(
@@ -50,6 +51,11 @@ const ITEM_HEIGHT_VW = 10;
 const ITEM_HEIGHT_MAX_PX = 120;
 
 const ITEM_GAP_PX = 40;
+// On a phone held sideways the photos are a little smaller than on a computer.
+// They stand as far apart as they do there for their size: 40px beside each
+// other and 52px between the rows, for photos of 120px.
+const SIDEWAYS_GAP = ITEM_GAP_PX / ITEM_HEIGHT_MAX_PX;
+const SIDEWAYS_ROW_GAP = 52 / ITEM_HEIGHT_MAX_PX;
 
 // First intro row starts as soon as its images are ready.
 const INTRO_FIRST_DELAY_SECONDS = 0.0;
@@ -58,6 +64,9 @@ const INTRO_MIN_GAP_SECONDS = 0.8;
 const INTRO_MAX_GAP_SECONDS = 2.5;
 // The last intro row aims to start at this time.
 const INTRO_TARGET_SECONDS = 10.0;
+// Sideways on a phone the rows start together. One slow photo can't hold them
+// back for longer than this.
+const INTRO_TOGETHER_MAX_MS = 4000;
 const INTRO_PLAY_ONCE_PER_VISIT = true;
 const INTRO_STORAGE_KEY = 'clothing-intro-played';
 
@@ -96,6 +105,13 @@ const DEPTH_EFFECT_ENABLED = false;
 
 const REDUCED_MOTION_SPEED_SCALE = 0; // 0 = freeze; try 0.15 for a crawl
 const MOBILE_BREAKPOINT_PX = 768;
+// The photos of a phone held sideways keep the size they have upright. This is
+// the width of that phone upright. A short window on a computer has none, so
+// its height stands in for it.
+const uprightWidth = () => {
+    const shortSide = Math.min(window.screen.width, window.screen.height);
+    return shortSide <= 500 ? shortSide : window.innerHeight;
+};
 
 // Extra copies of the library kept in the live pool so the row never has a hole.
 const DESKTOP_POOL_BUFFER = 2;
@@ -154,7 +170,10 @@ const STREAM_LIBRARY = Array.from({ length: PHOTO_COUNT }, (_, index) => index +
     }));
 
 // Wall label text, keyed by photo number. Returns null when there is no title.
+// The pads are how close to the edge of the page a title may come. Beside a
+// notch the page already starts a little past it, so there it needs less.
 const LABEL_EDGE_PAD_PX = 8;
+const LABEL_NOTCH_PAD_PX = 3;
 const LABEL_GAP_PX = 6;
 const LABEL_BREATH_PX = 4;
 const HEADER_TO_ROW_GAP_PX = 18;
@@ -284,7 +303,10 @@ function viewerBorderPx() {
     return Math.round(
         Math.min(
             VIEWER_BORDER_MAX_PX,
-            Math.max(VIEWER_BORDER_MIN_PX, window.innerWidth * 0.025)
+            Math.max(
+                VIEWER_BORDER_MIN_PX,
+                (phoneIsSideways() ? uprightWidth() : window.innerWidth) * 0.025
+            )
         )
     );
 }
@@ -440,6 +462,21 @@ function frameBorderForWidth(photoWidth, aspect, hasDesc) {
     const desk = desktopViewerPhotoSize(aspect, hasDesc);
     if (!(desk.width > 0) || !(photoWidth > 0)) return 0;
     return Math.max(1, Math.round((desk.border / desk.width) * photoWidth));
+}
+
+// The largest photo that fits together with its border, which is as wide for
+// that photo as it is on a computer.
+function fitFramed(aspect, hasDesc, maxWidth, maxHeight) {
+    const desk = desktopViewerPhotoSize(aspect, hasDesc);
+    const ratio = desk.width > 0 ? desk.border / desk.width : 0;
+    const width = Math.min(maxWidth / (1 + 2 * ratio), maxHeight / (1 / aspect + 2 * ratio));
+    const border = Math.max(1, Math.round(width * ratio));
+    const inner = fitInBox(
+        aspect,
+        Math.max(40, maxWidth - border * 2),
+        Math.max(40, maxHeight - border * 2)
+    );
+    return { border, inner };
 }
 
 function shuffle(list) {
@@ -652,6 +689,7 @@ function Clothing() {
         const decodedSpecs = new Map();
         const decodedOrder = [];
         const introSchedule = [];
+        let introTogether = null;
         let introElapsed = 0;
         const introEntering = new Set();
         const startedRows = new Set();
@@ -730,6 +768,7 @@ function Clothing() {
         let viewportWidth = 0;
         let itemHeight = 0;
         let rowGapPx = 0;
+        let itemGap = ITEM_GAP_PX;
         let pageRowCount = 0;
         let restFirstTop = 0;
         let baseSpeed = 0;
@@ -1029,12 +1068,15 @@ function Clothing() {
 
         const fitRowsToViewport = (firstTop) => {
             const minGap = labelClearancePx(itemHeight);
-            if (window.innerWidth < MOBILE_BREAKPOINT_PX) {
+            if (window.innerWidth < MOBILE_BREAKPOINT_PX || phoneIsSideways()) {
+                const gap = phoneIsSideways()
+                    ? Math.max(minGap, Math.round(itemHeight * SIDEWAYS_ROW_GAP))
+                    : minGap;
                 const room = Math.max(itemHeight, viewHeight() - firstTop);
-                const stride = itemHeight + minGap;
+                const stride = itemHeight + gap;
                 return {
-                    gap: minGap,
-                    count: Math.max(1, Math.ceil((room + minGap) / stride)),
+                    gap,
+                    count: Math.max(1, Math.ceil((room + gap) / stride)),
                 };
             }
             const available = viewHeight() - firstTop - minGap;
@@ -1058,7 +1100,9 @@ function Clothing() {
             viewportWidth = mobile
                 ? layoutWidth
                 : (section.clientWidth || window.innerWidth);
-            itemHeight = clampItemHeight(mobile ? layoutWidth : window.innerWidth);
+            const sizedFor = phoneIsSideways() ? uprightWidth() : window.innerWidth;
+            itemHeight = clampItemHeight(mobile && !phoneIsSideways() ? layoutWidth : sizedFor);
+            itemGap = phoneIsSideways() ? Math.round(itemHeight * SIDEWAYS_GAP) : ITEM_GAP_PX;
             applyHeaderRowGap();
             cacheStreamOrigin();
             restFirstTop = Math.max(0, Math.round(streamOriginY));
@@ -1170,7 +1214,7 @@ function Clothing() {
             document.documentElement.style.overflow = '';
             document.documentElement.scrollTop = y;
             document.body.scrollTop = y;
-            window.scrollTo(0, y);
+            window.scrollTo(notch, y);
             scrollLockY = null;
             cacheStreamOrigin();
             requestAnimationFrame(() => {
@@ -1197,7 +1241,7 @@ function Clothing() {
         const computePerRow = () => {
             const isMobile = window.innerWidth <= MOBILE_BREAKPOINT_PX;
             const buffer = isMobile ? MOBILE_POOL_BUFFER : DESKTOP_POOL_BUFFER;
-            const typicalStride = itemHeight * avgAspect() + ITEM_GAP_PX;
+            const typicalStride = itemHeight * avgAspect() + itemGap;
             return Math.max(
                 3,
                 Math.ceil((viewportWidth + itemHeight * 2) / typicalStride) + buffer
@@ -1601,6 +1645,7 @@ function Clothing() {
             slot.glide.animation.cancel();
             slot.glide = null;
             slot.paintedTransform = '';
+            if (slot.labelHold) alignLabel(slot);
         };
 
         const keepGliding = (slot) => {
@@ -1719,7 +1764,7 @@ function Clothing() {
                 releaseReserved(spec);
             }
             const neighbor = leftmostInRow(slot.row, slot);
-            slot.x = neighbor ? neighbor.x - slot.width - ITEM_GAP_PX : -slot.width;
+            slot.x = neighbor ? neighbor.x - slot.width - itemGap : -notch - slot.width;
             paint(slot);
         };
 
@@ -1787,8 +1832,8 @@ function Clothing() {
                 applyDepth(slot);
                 slot.width = itemHeight * (slot.aspectRatio || 1);
                 slot.x = left
-                    ? left.x - ITEM_GAP_PX - slot.width
-                    : -ITEM_GAP_PX - slot.width;
+                    ? left.x - itemGap - slot.width
+                    : -notch - itemGap - slot.width;
                 paint(slot);
                 pool.push(slot);
                 releaseReserved(slot.spec);
@@ -1848,7 +1893,9 @@ function Clothing() {
             }
             const neighbor = leftmostInRow(slot.row, slot);
             slot.width = itemHeight * (slot.aspectRatio || 1);
-            slot.x = neighbor ? neighbor.x - ITEM_GAP_PX - slot.width : -ITEM_GAP_PX - slot.width;
+            slot.x = neighbor
+                ? neighbor.x - itemGap - slot.width
+                : -notch - itemGap - slot.width;
             paint(slot);
             if (slot.fadeOutBorn) {
                 slot.el.style.transition = 'none';
@@ -1903,7 +1950,7 @@ function Clothing() {
                 .sort((a, b) => a.x - b.x);
             let moved = false;
             for (let i = 1; i < mine.length; i += 1) {
-                const expected = mine[i - 1].x + mine[i - 1].width + ITEM_GAP_PX;
+                const expected = mine[i - 1].x + mine[i - 1].width + itemGap;
                 if (mine[i].x <= expected + 1) continue;
                 const delta = expected - mine[i].x;
                 for (let j = i; j < mine.length; j += 1) mine[j].x += delta;
@@ -1918,7 +1965,7 @@ function Clothing() {
             packChain(rowIndex);
             for (let n = 0; n < 40; n += 1) {
                 const left = leftmostInRow(rowIndex);
-                if (left && left.x <= -ITEM_GAP_PX) return;
+                if (left && left.x <= -notch - itemGap) return;
                 const reuse = furthestExitedTile(rowIndex);
                 if (reuse) {
                     const spec = dealCoverSpec(reuse) || reuse.spec;
@@ -2487,7 +2534,60 @@ function Clothing() {
             };
         };
 
+        // A phone held sideways has no height to spare for text under the
+        // photo, so the photo takes the full height and the text sits beside
+        // it, the way it does on a computer.
+        const layoutViewerSideways = (spec, slot) => {
+            const hasDesc = photoHasDescription(spec);
+            const edge = 12;
+            const top = Math.max(edge, chromeBottomPx() + 8);
+            const closeRoom = CLOSE_BUTTON_GAP_PX + CLOSE_BUTTON_PX + 8;
+            const textRoom = hasDesc ? edge + panelWidthPx() + GALLERY_PANEL_GAP_PX : 0;
+            // Without a description the photo stays centered, and the title
+            // needs its own column to the left of it.
+            const sideRoom = hasDesc ? textRoom + closeRoom : (120 + GALLERY_PANEL_GAP_PX + 8) * 2;
+            const { border, inner } = fitFramed(
+                viewerAspect(spec, slot),
+                hasDesc,
+                window.innerWidth - sideRoom,
+                viewHeight() - top - edge
+            );
+            const totalW = inner.width + border * 2;
+            const totalH = inner.height + border * 2;
+            const spare = window.innerWidth - textRoom - closeRoom - totalW;
+            const groupLeft = edge + Math.max(0, spare) / 2;
+            const frameLeft = hasDesc
+                ? groupLeft + panelWidthPx() + GALLERY_PANEL_GAP_PX
+                : (window.innerWidth - totalW) / 2;
+            const endLeft = frameLeft + border;
+            const endTop = Math.round(top + Math.max(0, viewHeight() - top - edge - totalH) / 2 + border);
+            return {
+                border,
+                inner,
+                totalW,
+                totalH,
+                endLeft,
+                endTop,
+                centerLeft: endLeft,
+                standardEndTop: endTop,
+                hasDesc,
+                panel: panelGeometry({
+                    beside: true,
+                    hasDesc,
+                    groupLeft,
+                    border,
+                    inner,
+                    endLeft,
+                    endTop,
+                    bandBottom: viewHeight(),
+                }),
+            };
+        };
+
         const layoutViewer = (spec, slot) => {
+            if (phoneIsSideways() && window.innerWidth >= MOBILE_BREAKPOINT_PX) {
+                return layoutViewerSideways(spec, slot);
+            }
             if (GALLERY_PANEL_ENABLED && !panelBeside()) return layoutViewerStacked(spec, slot);
             const aspect = viewerAspect(spec, slot);
             const reserve = bottomReservePx();
@@ -3883,10 +3983,10 @@ function Clothing() {
             });
 
             if (mode === 'enter-left') {
-                let edge = 0;
+                let edge = -notch;
                 slots.forEach((slot) => {
                     slot.x = edge - slot.width;
-                    edge = slot.x - ITEM_GAP_PX;
+                    edge = slot.x - itemGap;
                     paint(slot);
                     pool.push(slot);
                     markShown(slot.spec);
@@ -3895,14 +3995,14 @@ function Clothing() {
                 return;
             }
 
-            const typicalStride = itemHeight * avgAspect() + ITEM_GAP_PX;
+            const typicalStride = itemHeight * avgAspect() + itemGap;
             const stagger = -((rowIndex * 0.41 * typicalStride) % typicalStride);
             const elapsed = (performance.now() - pageStartedAt) / 1000;
             const phase = typicalStride > 0 ? (baseSpeed * elapsed) % typicalStride : 0;
             let cursorX = stagger - typicalStride + phase;
             slots.forEach((slot) => {
                 slot.x = cursorX;
-                cursorX += slot.width + ITEM_GAP_PX;
+                cursorX += slot.width + itemGap;
                 paint(slot);
                 pool.push(slot);
                 markShown(slot.spec);
@@ -3922,13 +4022,13 @@ function Clothing() {
                 const packFromRight = fromRight === undefined ? introEntering.has(rowIndex) : fromRight;
                 if (packFromRight) {
                     for (let i = mine.length - 2; i >= 0; i -= 1) {
-                        mine[i].x = mine[i + 1].x - mine[i].width - ITEM_GAP_PX;
+                        mine[i].x = mine[i + 1].x - mine[i].width - itemGap;
                         paint(mine[i]);
                     }
                     return;
                 }
                 for (let i = 1; i < mine.length; i += 1) {
-                    mine[i].x = mine[i - 1].x + mine[i - 1].width + ITEM_GAP_PX;
+                    mine[i].x = mine[i - 1].x + mine[i - 1].width + itemGap;
                     paint(mine[i]);
                 }
             });
@@ -3944,7 +4044,7 @@ function Clothing() {
             // The intro chain slides in from the left on its own. Don't lengthen
             // it ahead of time; that skips the entrance.
             if (mode === 'enter-left') return false;
-            return left.x > -ITEM_GAP_PX || right.x + right.width < viewportWidth;
+            return left.x > -notch - itemGap || right.x + right.width < viewportWidth;
         };
 
         const isRealGap = (gap, widthA, widthB) => {
@@ -3952,7 +4052,7 @@ function Clothing() {
                 widthA > 0 ? widthA : itemHeight,
                 widthB > 0 ? widthB : itemHeight
             );
-            return gap > ITEM_GAP_PX + tile * 0.5;
+            return gap > itemGap + tile * 0.5;
         };
 
         const appendSlotToRow = (rowIndex, spec, side) => {
@@ -3980,14 +4080,14 @@ function Clothing() {
             const mine = pool.filter((entry) => entry.row === rowIndex && slotIsLive(entry));
             if (side === 'left') {
                 const left = mine.reduce((best, entry) => (!best || entry.x < best.x ? entry : best), null);
-                slot.x = left ? left.x - slot.width - ITEM_GAP_PX : -slot.width;
+                slot.x = left ? left.x - slot.width - itemGap : -notch - slot.width;
             } else {
                 const right = mine.reduce(
                     (best, entry) =>
                         !best || entry.x + entry.width > best.x + best.width ? entry : best,
                     null
                 );
-                slot.x = right ? right.x + right.width + ITEM_GAP_PX : 0;
+                slot.x = right ? right.x + right.width + itemGap : 0;
             }
             paint(slot);
             pool.push(slot);
@@ -4027,17 +4127,17 @@ function Clothing() {
                     ? itemHeight * (spec.aspectRatio || aspectFor(spec) || 1)
                     : 0;
                 const x = grow === 'left'
-                    ? right - ITEM_GAP_PX - width
-                    : left + ITEM_GAP_PX;
+                    ? right - itemGap - width
+                    : left + itemGap;
                 const fits = spec && (
                     grow === 'left'
-                        ? x >= left + ITEM_GAP_PX - 0.5
-                        : x + width + ITEM_GAP_PX <= right + 0.5
+                        ? x >= left + itemGap - 0.5
+                        : x + width + itemGap <= right + 0.5
                 );
                 if (!fits) {
                     if (spec) releaseReserved(spec);
                     if (grow !== 'left') {
-                        const close = right - left - ITEM_GAP_PX;
+                        const close = right - left - itemGap;
                         if (close > 0.5) shiftSlotsFrom(rowIndex, right, -close);
                     }
                     return added;
@@ -4068,7 +4168,7 @@ function Clothing() {
                 const mine = pool.filter((slot) => slot.row === rowIndex);
                 const minX = mine.length ? Math.min(...mine.map((slot) => slot.x)) : 0;
                 const side =
-                    mode === 'enter-left' || minX > -ITEM_GAP_PX
+                    mode === 'enter-left' || minX > -notch - itemGap
                         ? 'left'
                         : 'right';
                 const slot = appendSlotToRow(rowIndex, spec, side);
@@ -4130,6 +4230,7 @@ function Clothing() {
                 const specs = [];
                 if (introStart) {
                     const decoded = await mapWithConcurrency(raws, DECODE_CONCURRENCY, decodeSmall);
+                    if (introTogether) await introTogether;
                     if (!stillHere()) {
                         abortStart();
                         return;
@@ -4305,7 +4406,7 @@ function Clothing() {
                 if (!spec) break;
                 const mine = pool.filter((slot) => slot.row === rowIndex && slotIsLive(slot));
                 const minX = mine.length ? Math.min(...mine.map((slot) => slot.x)) : 0;
-                const side = minX > -ITEM_GAP_PX ? 'left' : 'right';
+                const side = minX > -notch - itemGap ? 'left' : 'right';
                 const slot = appendSlotToRow(rowIndex, spec, side);
                 if (!slot) {
                     releaseReserved(spec);
@@ -4632,6 +4733,10 @@ function Clothing() {
                 const year = document.createElement('span');
                 year.className = 'stream-label-year';
                 label.append(title, year);
+                // Faded out, a title no longer has to be kept in its place.
+                label.addEventListener('transitionend', () => {
+                    if (hoverSlot !== slot) dropLabelHold(slot);
+                });
                 slot.labelEl = label;
                 slot.labelTitleEl = title;
                 slot.labelYearEl = year;
@@ -4640,25 +4745,42 @@ function Clothing() {
             return slot.labelEl;
         };
 
+        const dropLabelHold = (slot) => {
+            if (!slot.labelHold) return;
+            slot.labelHold.animation.cancel();
+            slot.labelHold = null;
+        };
+
+        // Where its photo would carry a title off the screen, the title stands
+        // still and the photo moves on above it. The browser runs both moves on
+        // the same clock, so a title that stands still doesn't tremble.
         const alignLabel = (slot) => {
             const label = slot.labelEl;
             if (!label || !(slot.labelWidth > 0)) return;
-            const pastEdge = slot.x + slot.labelWidth > viewportWidth - LABEL_EDGE_PAD_PX;
-            if (slot.labelPastEdge !== pastEdge) {
-                slot.labelPastEdge = pastEdge;
-                label.classList.toggle('is-label-right', pastEdge);
+            const first = notch ? LABEL_NOTCH_PAD_PX : LABEL_EDGE_PAD_PX;
+            const last = Math.max(first, viewportWidth - LABEL_EDGE_PAD_PX - slot.labelWidth);
+            const shiftAt = (x) => Math.min(last, Math.max(first, x)) - x;
+            const { glide, labelHold: hold } = slot;
+            if (!glide) {
+                dropLabelHold(slot);
+                const shift = shiftAt(slot.x);
+                label.style.transform = shift ? `translateX(${shift}px)` : '';
+                return;
             }
-            // Keep the start of the text on screen for a tile still entering.
-            const shift = !pastEdge && slot.x < LABEL_EDGE_PAD_PX
-                ? Math.round(LABEL_EDGE_PAD_PX - slot.x)
-                : 0;
-            if (slot.labelShift === shift) return;
-            slot.labelShift = shift;
-            label.style.left = shift ? `${shift}px` : '';
-            if (slot.labelAbove) {
-                slot.labelAbove = false;
-                label.classList.remove('is-label-above');
-            }
+            if (hold && hold.glide === glide && hold.first === first && hold.last === last) return;
+            dropLabelHold(slot);
+            label.style.transform = '';
+            const from = glide.fromX;
+            const to = from + glide.speed * GLIDE_SECONDS;
+            const animation = label.animate(
+                [from, first, last, to].filter((x) => x >= from && x <= to).map((x) => ({
+                    transform: `translateX(${shiftAt(x)}px)`,
+                    offset: (x - from) / (to - from),
+                })),
+                { duration: GLIDE_SECONDS * 1000, fill: 'both' }
+            );
+            animation.startTime = glide.animation.startTime;
+            slot.labelHold = { animation, glide, first, last };
         };
 
         // Written when the hover starts, so a recycled tile can never show the
@@ -4671,9 +4793,7 @@ function Clothing() {
             slot.labelYearEl.textContent = info && info.year ? `, ${info.year}` : '';
             slot.labelWidth = info ? label.offsetWidth : 0;
             slot.labelHeight = info ? label.offsetHeight : 0;
-            slot.labelPastEdge = null;
-            slot.labelShift = null;
-            slot.labelAbove = null;
+            dropLabelHold(slot);
             alignLabel(slot);
         };
 
@@ -5079,7 +5199,7 @@ function Clothing() {
 
         const coverageReport = () => {
             const { first, last } = visibleBounds();
-            const limit = ITEM_GAP_PX + 2;
+            const limit = itemGap + 2;
             const report = {
                 fail: false,
                 worstGap: 0,
@@ -5148,7 +5268,7 @@ function Clothing() {
             });
         };
 
-        const searchInsetPx = () => ITEM_GAP_PX;
+        const searchInsetPx = () => itemGap;
         const MOBILE_SEARCH_COPY_GAP_PX = 12;
         const MOBILE_SEARCH_SLIDE_MS = 300;
 
@@ -5394,10 +5514,10 @@ function Clothing() {
                 const fix = frameEl.getBoundingClientRect().top - wantedTop();
                 if (Math.abs(fix) <= 1) return;
                 const y = window.scrollY || window.pageYOffset || 0;
-                window.scrollTo(0, Math.max(0, Math.min(scrollLimit(), y + fix)));
+                window.scrollTo(notch, Math.max(0, Math.min(scrollLimit(), y + fix)));
             };
             if (Math.abs(targetY - startY) <= 1 || reducedMotion) {
-                window.scrollTo(0, targetY);
+                window.scrollTo(notch, targetY);
                 settle();
                 return;
             }
@@ -5407,7 +5527,7 @@ function Clothing() {
                 if (mobileOpenScroll !== state) return;
                 const raw = Math.min(1, (performance.now() - t0) / MOBILE_OPEN_SCROLL_MS);
                 const y = startY + (targetY - startY) * easeBezier(MOBILE_SCROLL_EASE, raw);
-                window.scrollTo(0, y);
+                window.scrollTo(notch, y);
                 if (raw < 1) state.timer = window.setTimeout(step, 16);
                 else settle();
             };
@@ -6464,7 +6584,7 @@ function Clothing() {
             const ms = searchOpenMs(distance);
             if (reducedMotion || Math.abs(distance) <= 1) {
                 if (searchBandScroll) cancelSearchBandScroll();
-                window.scrollTo(0, roundDevicePx(targetY));
+                window.scrollTo(notch, roundDevicePx(targetY));
                 finishSearchBandScroll();
                 return ms;
             }
@@ -6511,7 +6631,7 @@ function Clothing() {
                     y = state.startY + delta * easeBezier(SEARCH_OPEN_EASE, raw);
                 }
                 y = roundDevicePx(y);
-                window.scrollTo(0, y);
+                window.scrollTo(notch, y);
                 const dt = frameNow - state.lastT;
                 if (dt > 0) state.velocity = (y - state.lastY) / dt;
                 state.lastY = y;
@@ -6880,7 +7000,7 @@ function Clothing() {
             }
             if (!replacing) {
                 hideGalleryForSearch();
-                window.scrollTo(0, 0);
+                window.scrollTo(notch, 0);
             }
             const incoming = buildSearchLayout(hits);
             await wipeElements(incoming, true);
@@ -7145,6 +7265,9 @@ function Clothing() {
         }
         syncSearchClear();
 
+        // The rows start at the edge of the screen, past the notch if there is
+        // one. Everything else here stays where it was.
+        fitPastNotch();
         applyLayoutMetrics();
 
         const playIntro = !reducedMotion && !hasPlayedIntro();
@@ -7157,10 +7280,16 @@ function Clothing() {
 
         if (playIntro) {
             const introIndexes = onScreenIndexes();
-            const schedule = introStartTimes(introIndexes);
+            // Sideways only a couple of rows fit on a phone, and one that stays
+            // empty for a while looks broken. They come in at the same moment.
+            const together = phoneIsSideways();
+            const schedule = together
+                ? introIndexes.map((index) => ({ index, at: 0 }))
+                : introStartTimes(introIndexes);
             schedule.forEach(({ index }) => assignRowPhotos(index));
             const decodeOrder = schedule.flatMap(({ index }) => rowAssignments.get(index) || []);
-            mapWithConcurrency(decodeOrder, DECODE_CONCURRENCY, decodeSmall);
+            const decoded = mapWithConcurrency(decodeOrder, DECODE_CONCURRENCY, decodeSmall);
+            if (together) introTogether = Promise.race([decoded, waitMs(INTRO_TOGETHER_MAX_MS)]);
             schedule.forEach((item) => scheduleIntroRow(item.index, item.at));
             introSchedule.sort((a, b) => a.at - b.at);
             introNextAt =
@@ -7281,6 +7410,9 @@ function Clothing() {
         let resizeFrame = 0;
         const onResize = () => {
             if (pageIsZoomed()) return;
+            fitPastNotch();
+            // Turned sideways before every row had started: no more waiting.
+            if (phoneIsSideways()) introSchedule.forEach((item) => { item.at = 0; });
             const width = window.innerWidth;
             const widthChanged = Math.abs(width - layoutWidth) >= 1;
             if (width < MOBILE_BREAKPOINT_PX) {
@@ -7291,6 +7423,11 @@ function Clothing() {
                 layoutHeight = window.innerHeight;
             } else if (widthChanged) {
                 layoutWidth = width;
+            } else if (phoneIsSideways() && !viewer && !searchActive) {
+                // Only the browser's bar came or went. The rows stay put, as
+                // they do upright, and a taller view gets its extra row.
+                onScroll();
+                return;
             }
             if (!searchActive && layoutWritesQuiet() && !galleryBands.length && !closingBands.length) return;
             if (resizeFrame) return;

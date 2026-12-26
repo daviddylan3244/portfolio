@@ -187,6 +187,17 @@ html:has(.clothing-container) {
     }
 }
 
+/* A phone held sideways keeps the plain background it has upright. Beside the
+   notch the browser paints the page's background color and nothing else, so
+   the page has to be that same color or the notch side shows a hard edge. */
+@media (orientation: landscape) and (max-width: 1024px) and (max-height: 500px) {
+    body:has(.clothing-container),
+    .clothing-container.bg-level-3 {
+        background-color: var(--bg-level-3-color);
+        background-image: none;
+    }
+}
+
 @media (max-width: 768px) {
     .clothing-container .header-container {
         padding-bottom: 5.75rem;
@@ -201,6 +212,40 @@ html:has(.clothing-container) {
         margin: 0;
         transform: translateX(-50%);
         width: min(16rem, 72vw);
+    }
+}
+
+/* Smaller phones held sideways: the menu, the title and the search share one
+   low bar, the way they already do on wider phones, so the photos get that
+   height back. */
+@media (orientation: landscape) and (max-width: 768px) and (max-height: 500px) {
+    .clothing-container .header-container {
+        min-height: 0;
+        padding-top: 0.5rem;
+        padding-bottom: 0.5rem;
+    }
+
+    .clothing-container .header-nav {
+        top: 50%;
+        transform: translateY(-50%);
+    }
+
+    .clothing-container .header-button {
+        padding-top: 3px;
+        padding-bottom: 3px;
+        /* As low as the title in any font, so the photos never move down. */
+        line-height: 14px;
+    }
+
+    .stream-search {
+        left: auto;
+        right: var(--menu-inset);
+        top: 0;
+        bottom: 0;
+        height: max-content;
+        margin: auto 0;
+        transform: none;
+        width: min(13.5rem, 30vw);
     }
 }
 
@@ -257,6 +302,25 @@ html:has(.clothing-container) {
     z-index: 2;
 }
 
+/* A sideways iPhone in a browser that keeps the page clear of the notch: the
+   page shows past it (App.css). The rows start at the edge of the screen, and
+   so does the top bar. */
+.is-past-notch .floating-streams:not(.stream-search-board) .floating-streams-row {
+    left: calc(-1 * var(--notch));
+    width: calc(100% + var(--notch));
+}
+
+.is-past-notch .floating-streams:not(.stream-search-board) .stream-item {
+    left: var(--notch);
+}
+
+/* The top bar covers the strip too. The title is in the middle of all that can
+   be seen, with the menu and the search equally far from its two sides. */
+.is-past-notch .clothing-container .header-container {
+    width: calc(100% + var(--notch));
+    margin-left: calc(-1 * var(--notch));
+}
+
 .stream-item {
     position: absolute;
     top: 0;
@@ -302,11 +366,6 @@ html:has(.clothing-container) {
     transition: opacity 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.stream-label.is-label-right {
-    left: auto;
-    right: 0;
-    text-align: right;
-}
 
 .stream-label-title {
     font-style: italic;
@@ -809,6 +868,10 @@ html:has(.clothing-container) {
     -webkit-tap-highlight-color: transparent;
 }
 
+.is-past-notch .photo-zoom {
+    left: calc(-1 * var(--notch));
+}
+
 .photo-zoom-shade {
     position: absolute;
     inset: 0;
@@ -816,11 +879,20 @@ html:has(.clothing-container) {
     opacity: 0;
 }
 
+/* Where the browser paints the strip beside a notch, that goes dark as well. */
+.has-notch:not(.is-past-notch):has(.photo-zoom) body {
+    background-color: #14100c;
+}
+
 .photo-zoom-photo {
     position: absolute;
     left: 0;
     top: 0;
     transform-origin: 0 0;
+}
+
+.is-past-notch .photo-zoom-photo {
+    left: var(--notch);
 }
 
 .photo-zoom-photo img {

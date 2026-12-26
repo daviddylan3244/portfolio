@@ -344,7 +344,8 @@ function ResumeBackdrop() {
       const viewportWidth = window.innerWidth;
       const viewportHeight = root.clientHeight || window.innerHeight;
       const metrics = metricsFor(viewportWidth, viewportHeight, design);
-      const rows = buildPlan(viewportWidth, metrics, design);
+      // Beside a notch the rows reach a little further than the window.
+      const rows = buildPlan(Math.max(viewportWidth, root.clientWidth), metrics, design);
       if (dead || gen !== generation) return;
       clearRows();
       mount(rows, metrics, reduced);

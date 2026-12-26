@@ -13,6 +13,20 @@
   -webkit-user-select: none;
 }
 
+.is-past-notch .resume-backdrop {
+  left: calc(-1 * var(--notch));
+  width: calc(100% + var(--notch));
+}
+
+/* Where the page has to stop at the strip beside a notch, the photos come up
+   out of its color and not from behind a wall. */
+.has-notch:not(.is-past-notch) .resume-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgb(var(--side-rgb)), rgba(var(--side-rgb), 0) 25%);
+}
+
 .bg-level-3:has(.resume-backdrop) > .header-container,
 .bg-level-3:has(.resume-backdrop) > .resume-container {
   position: relative;

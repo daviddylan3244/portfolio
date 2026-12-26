@@ -8,7 +8,7 @@
      * Width: an open file spreads 0.5w past its slot on each side, so two
      * slots, a 1.2w column gap, and both outer half-spreads need 4.2w.
      */
-    --file-w: clamp(
+    --file-fit: clamp(
         110px,
         min(
             calc((100dvh - var(--stacks-header) - 2 * var(--stacks-pad-y)) / 3.1),
@@ -16,9 +16,11 @@
         ),
         300px
     );
+    --file-w: var(--file-fit);
     --file-h: calc(var(--file-w) * 1.29);
+    --file-row-share: 0.3;
     --file-col-gap: calc(var(--file-w) * 1.2);
-    --file-row-gap: calc(var(--file-w) * 0.3);
+    --file-row-gap: calc(var(--file-w) * var(--file-row-share));
     --file-manila: #d5b479;
     --file-manila-shade: #ba975a;
     --file-manila-inside: #e2c793;
@@ -109,6 +111,8 @@
     overflow: visible;
     box-shadow: none;
     -webkit-tap-highlight-color: transparent;
+    /* Sideways swipes turn the pages; up and down still scrolls the page. */
+    touch-action: pan-y pinch-zoom;
 }
 
 .design-stack:focus,
@@ -116,9 +120,20 @@
     outline: none;
 }
 
+/* An open folder is one piece of card folded in the middle. Both halves take
+   everything from here: the border around the pages, the corners, the paper,
+   the fold and the shadows. --grow is how much bigger than the small folder an
+   enlarged one on a phone is, so that its corners and shadows grow along. */
 .design-file {
     --w: var(--file-w);
     --h: var(--file-h);
+    --grow: 1;
+    --edge: calc(var(--h) * 0.025);
+    --round: calc(6px * var(--grow));
+    --paper-round: calc(2px * var(--grow));
+    --fold: rgba(74, 50, 20, 0.2);
+    --page-line: inset 0 0 0 1px rgba(92, 62, 24, 0.13);
+    --page-shadow: 0 1px calc(5px * var(--grow)) rgba(45, 28, 8, 0.45);
     position: relative;
     z-index: 1;
     display: block;
@@ -127,6 +142,21 @@
 
 .design-file.is-open {
     z-index: 5;
+}
+
+/* In whole, even pixels the two halves come out sharp and exactly alike. */
+@supports (width: round(down, 3px, 2px)) {
+    .design-page {
+        --file-w: round(down, var(--file-fit), 4px);
+        --file-h: round(calc(var(--file-w) * 1.29), 2px);
+        --file-col-gap: round(calc(var(--file-w) * 1.2), 2px);
+        --file-row-gap: round(calc(var(--file-w) * var(--file-row-share)), 2px);
+    }
+
+    .design-file {
+        --edge: round(calc(var(--h) * 0.025), 2px);
+        padding-top: round(calc(var(--h) * 0.08), 2px);
+    }
 }
 
 /* Keyboard-only ring. Chrome can keep :focus-visible after a mouse-driven
@@ -149,6 +179,43 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
     transform: translateX(calc(var(--w) * 0.5));
 }
 
+/* The shadow under the closed folder (after), and the one under both halves of
+   the open one (before). They swap while the cover is all but down on the left
+   side: any earlier, and its shadow draws an empty frame there. */
+.design-file-stage::before,
+.design-file-stage::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    border-radius: 3px var(--round) var(--round) 3px;
+    box-shadow:
+        0 calc(22px * var(--grow)) calc(34px * var(--grow)) var(--file-shadow),
+        0 calc(2px * var(--grow)) calc(4px * var(--grow)) var(--file-shadow);
+    pointer-events: none;
+    transition: opacity calc(var(--file-open) * 0.2) linear;
+}
+
+.design-file.is-open .design-file-stage::before,
+.design-file.is-open .design-file-stage::after {
+    transition-duration: calc(var(--file-open) * 0.4);
+    transition-delay: calc(var(--file-open) * 0.6);
+}
+
+.design-file-stage::before {
+    left: -100%;
+    border-radius: var(--round);
+    opacity: 0;
+}
+
+.design-file.is-open .design-file-stage::before {
+    opacity: 1;
+}
+
+.design-file.is-open .design-file-stage::after {
+    opacity: 0;
+}
+
 .design-stack:hover .design-file-stage,
 .design-stack:hover .design-file-cover,
 .design-stack:hover .design-file-page,
@@ -161,6 +228,17 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
     will-change: transform;
 }
 
+/* The side of a page that faces away is skipped by the browser, and would only
+   be drawn halfway through the turn, which makes the turn stumble. Told that
+   it is about to move, the browser draws it beforehand. */
+.design-stack:hover .design-file-face,
+.design-file.is-open .design-file-face,
+.design-file.is-closing .design-file-face,
+.folder-viewer-face,
+.folder-viewer-desc-words {
+    will-change: transform;
+}
+
 .design-file.is-closing .design-file-page {
     transition-duration: var(--file-open), 0.25s;
     transition-timing-function: var(--file-ease), linear;
@@ -170,21 +248,28 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
     position: absolute;
     inset: 0;
     display: block;
-    border-radius: 3px 6px 6px 3px;
+    border-radius: 3px var(--round) var(--round) 3px;
     background-color: var(--file-manila-shade);
     background-image: var(--file-grain);
-    box-shadow:
-        0 22px 34px var(--file-shadow),
-        0 2px 4px var(--file-shadow),
-        inset 0 0 0 1px var(--file-manila-edge);
+    box-shadow: inset 0 0 0 1px var(--file-manila-edge);
 }
 
-.design-file-back::before {
+.design-file.is-open .design-file-back {
+    border-radius: 0 var(--round) var(--round) 0;
+}
+
+.design-file-back::before,
+.design-file-cover .design-file-face.is-inside::before {
     content: "";
     position: absolute;
     inset: 0 auto 0 0;
-    width: 7px;
+    width: calc(7px * var(--grow));
     background: linear-gradient(90deg, var(--file-manila-edge), transparent);
+}
+
+.design-file-cover .design-file-face.is-inside::before {
+    inset: 0 0 0 auto;
+    background: linear-gradient(270deg, var(--file-manila-edge), transparent);
 }
 
 .design-file-tab {
@@ -213,11 +298,21 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
 
 .design-file-pages {
     position: absolute;
-    top: 2.5%;
-    bottom: 2.5%;
+    top: var(--edge);
+    bottom: var(--edge);
     left: 0;
-    right: 3%;
+    right: var(--edge);
     display: block;
+}
+
+/* One shadow for the whole pile, however many pages are in it. The sheet on
+   the left half has the same one. */
+.design-file-pages::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 0 var(--paper-round) var(--paper-round) 0;
+    box-shadow: var(--page-shadow);
 }
 
 .design-file-page {
@@ -243,7 +338,6 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
     inset: 0;
     display: block;
     overflow: hidden;
-    border-radius: 2px;
     backface-visibility: hidden;
     -webkit-backface-visibility: hidden;
 }
@@ -253,9 +347,10 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
     grid-template-rows: minmax(0, 1fr) auto auto;
     padding: 17% 10% 9%;
     box-sizing: border-box;
+    border-radius: 0 var(--paper-round) var(--paper-round) 0;
     background-color: var(--file-paper);
-    background-image: var(--file-grain-light);
-    box-shadow: 1px 1px 0 var(--file-manila-edge), 2px 4px 10px var(--file-shadow);
+    background-image: linear-gradient(90deg, var(--fold), transparent 7%), var(--file-grain-light);
+    box-shadow: var(--page-line);
 }
 
 .design-file-page .design-file-face.is-front::after {
@@ -274,9 +369,10 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
 
 .design-file-page .design-file-face.is-reverse {
     transform: rotateY(180deg);
-    background-color: var(--file-paper-shade);
-    background-image: var(--file-grain-light);
-    box-shadow: -1px 1px 0 var(--file-manila-edge), -2px 4px 10px var(--file-shadow);
+    border-radius: var(--paper-round) 0 0 var(--paper-round);
+    background-color: var(--file-paper);
+    background-image: linear-gradient(270deg, var(--fold), transparent 7%), var(--file-grain-light);
+    box-shadow: var(--page-line);
 }
 
 .design-file-clip {
@@ -395,10 +491,7 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
 
 .design-file-cover {
     position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 97%;
+    inset: 0;
     z-index: 300;
     display: block;
     transform-origin: left center;
@@ -408,14 +501,17 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
 }
 
 .design-file.is-open .design-file-cover {
-    transform: perspective(2200px) rotateY(-178deg);
+    transform: perspective(2200px) rotateY(-180deg);
 }
 
 .design-file-cover.is-low {
     z-index: 150;
 }
 
+/* The front is a little shorter than the back, so that a closed folder shows
+   its pages. The inside is the other half of the open folder. */
 .design-file-cover .design-file-face.is-front {
+    top: calc(var(--edge) + var(--h) * 0.005);
     display: flex;
     flex-direction: column;
     padding: 9%;
@@ -434,14 +530,10 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
 
 .design-file-cover .design-file-face.is-inside {
     transform: rotateY(180deg);
-    padding: 12% 11%;
-    box-sizing: border-box;
-    border-radius: 6px 3px 3px 6px;
-    background-color: var(--file-manila-inside);
+    border-radius: var(--round) 0 0 var(--round);
+    background-color: var(--file-manila-shade);
     background-image: var(--file-grain);
-    box-shadow:
-        inset 0 0 0 1px var(--file-manila-edge),
-        inset 0 0 calc(var(--w) * 0.07) rgba(122, 82, 30, 0.18);
+    box-shadow: inset 0 0 0 1px var(--file-manila-edge);
 }
 
 .design-file-typed {
@@ -519,7 +611,9 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
 }
 
 .design-file.no-anim,
-.design-file.no-anim * {
+.design-file.no-anim *,
+.design-file.no-anim .design-file-stage::before,
+.design-file.no-anim .design-file-stage::after {
     transition: none !important;
 }
 
@@ -554,6 +648,102 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
 .design-stack.is-source-open {
     visibility: hidden;
     pointer-events: none;
+}
+
+/* Both pages of an open folder hold a design. The left page is a sheet on the
+   inside of the cover, then the backs of the turned pages, all lined up with
+   the right page. On a phone, arrows sit in the gap under the folder. */
+.design-slot {
+    position: relative;
+    display: block;
+    width: var(--file-w);
+}
+
+/* Not seen yet, but drawn: it takes over when the enlarged folder lands. */
+.design-stack.is-source-back {
+    opacity: 0.001;
+    pointer-events: none;
+}
+
+.design-file-sheet,
+.design-file-page .design-file-face.is-reverse.has-design {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto auto;
+    padding: 17% 10% 9%;
+    box-sizing: border-box;
+}
+
+.design-file-sheet {
+    position: absolute;
+    top: var(--edge);
+    right: 0;
+    bottom: var(--edge);
+    left: var(--edge);
+    overflow: hidden;
+    border-radius: var(--paper-round) 0 0 var(--paper-round);
+    background-color: var(--file-paper);
+    background-image: linear-gradient(270deg, var(--fold), transparent 7%), var(--file-grain-light);
+    box-shadow: var(--page-line), var(--page-shadow);
+}
+
+.design-file-sheet.is-contents,
+.design-file-page .design-file-face.is-front.is-contents {
+    display: block;
+    padding: 12% 10% 6%;
+}
+
+.design-file-nav {
+    position: absolute;
+    z-index: 6;
+    top: calc(100% + 10px);
+    left: 50%;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    transform: translateX(-50%);
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.2s linear, visibility 0s linear 0.2s;
+}
+
+.design-file-nav.is-on {
+    opacity: 1;
+    visibility: visible;
+    transition: opacity 0.25s linear 0.35s;
+}
+
+.design-file-arrow {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: rgba(20, 12, 8, 0.72);
+    color: #f2ece2;
+    font: 28px/1 var(--file-font-body);
+    cursor: pointer;
+    transition: opacity 0.25s linear;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+}
+
+.design-file-arrow:disabled {
+    opacity: 0.28;
+    cursor: default;
+}
+
+.design-file-arrow:focus-visible {
+    outline: 2px dashed rgba(242, 236, 226, 0.62);
+    outline-offset: 2px;
+}
+
+.design-file-count {
+    min-width: 15vw;
+    text-align: center;
+    white-space: nowrap;
+    color: rgba(242, 236, 226, 0.72);
+    font: 400 3.7vw/1 "Courier Prime", "Courier New", monospace;
+    font-variant-numeric: tabular-nums;
 }
 
 .stack-overlay {
@@ -976,8 +1166,8 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
 
     /* The open spread is 2w wide, centered on the slot: 80vw at most. */
     .design-page {
-        --file-w: min(40vw, 200px);
-        --file-row-gap: calc(var(--file-w) * 0.45);
+        --file-fit: min(40vw, 200px);
+        --file-row-share: 0.45;
     }
 }
 
@@ -989,6 +1179,15 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
     overflow: hidden;
     pointer-events: none;
     outline: none;
+}
+
+.is-past-notch .folder-viewer {
+    left: calc(-1 * var(--notch));
+}
+
+/* Where the browser paints the strip beside a notch, that goes dark as well. */
+.has-notch:not(.is-past-notch):has(.folder-viewer.is-on:not(.is-closing)) body {
+    background-color: #0f0c09;
 }
 
 .folder-viewer-backdrop {
@@ -1007,6 +1206,89 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
 
 .folder-viewer.is-closing .folder-viewer-backdrop {
     opacity: 0;
+}
+
+/* These fade for a part of the move only. Kept apart all along, they don't
+   make the browser draw the pages again when their fade starts or ends. */
+.folder-viewer-backdrop,
+.folder-viewer-was:not(.is-staying),
+.folder-viewer.is-from-page .folder-viewer-text,
+.folder-viewer.is-phone.is-closing .folder-viewer-text {
+    will-change: opacity;
+}
+
+/* Everything goes along with that one move of the folder: the notes card slides
+   in from the bottom of the page and out again, and only the words change over,
+   right at the start and right at the end. */
+.folder-viewer.is-from-page .folder-viewer-card {
+    animation: folder-viewer-notes var(--file-open) var(--file-ease) both;
+}
+
+.folder-viewer.is-single.is-closing:not(.is-reduced) .folder-viewer-card {
+    transform: translateY(calc(100% + 26px));
+    transition: transform var(--file-open) var(--file-ease);
+}
+
+@keyframes folder-viewer-notes {
+    from {
+        transform: translateY(calc(100% + 26px));
+    }
+}
+
+.folder-viewer-was {
+    --w: var(--small-w);
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: calc(var(--small-w) - var(--small-edge));
+    height: calc(var(--small-h) - 2 * var(--small-edge));
+    transform: scale(var(--grow), var(--grow-tall));
+    transform-origin: 0 0;
+    pointer-events: none;
+}
+
+.folder-viewer-was-page {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto auto;
+    padding: 17% 10% 9%;
+    box-sizing: border-box;
+}
+
+.folder-viewer-was-page.is-contents {
+    display: block;
+    padding: 12% 10% 6%;
+}
+
+.folder-viewer.is-from-page .folder-viewer-was:not(.is-staying) {
+    animation: folder-viewer-vanish 0.2s linear both;
+}
+
+.folder-viewer.is-closing .folder-viewer-was:not(.is-staying) {
+    animation: folder-viewer-appear 0.25s linear 0.45s both;
+}
+
+.folder-viewer.is-from-page .folder-viewer-text {
+    animation: folder-viewer-appear 0.3s linear 0.25s both;
+}
+
+.folder-viewer.is-phone.is-closing:not(.is-reduced) .folder-viewer-text {
+    opacity: 0;
+    transition: opacity 0.25s linear;
+}
+
+/* Not quite 0: what can't be seen at all is not drawn beforehand either. */
+@keyframes folder-viewer-appear {
+    from {
+        opacity: 0.001;
+    }
+}
+
+@keyframes folder-viewer-vanish {
+    to {
+        opacity: 0;
+    }
 }
 
 .folder-viewer.is-reduced .folder-viewer-backdrop {
@@ -1080,7 +1362,6 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
     inset: 0;
     display: block;
     overflow: hidden;
-    border-radius: 2px;
     backface-visibility: hidden;
     -webkit-backface-visibility: hidden;
     box-sizing: border-box;
@@ -1090,12 +1371,13 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
     display: grid;
     grid-template-rows: minmax(0, 1fr);
     padding: 8% 7% 7%;
+    border-radius: 0 var(--paper-round) var(--paper-round) 0;
     background-color: var(--file-paper);
-    background-image: var(--file-grain-light);
-    box-shadow: 1px 1px 0 var(--file-manila-edge), 2px 4px 10px var(--file-shadow);
+    background-image: linear-gradient(90deg, var(--fold), transparent 7%), var(--file-grain-light);
+    box-shadow: var(--page-line);
 }
 
-.folder-viewer.is-single .folder-viewer-face.is-front {
+.folder-viewer:is(.is-single, .is-spread) .folder-viewer-face.is-front {
     display: block;
     padding: 0;
 }
@@ -1114,21 +1396,10 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
     display: grid;
     place-items: stretch;
     padding: 10% 9%;
+    border-radius: var(--paper-round) 0 0 var(--paper-round);
     background-color: var(--file-paper);
-    background-image: var(--file-grain-light);
-    box-shadow: -1px 1px 0 var(--file-manila-edge), -2px 4px 10px var(--file-shadow);
-}
-
-.folder-viewer-sheet {
-    display: block;
-    width: 100%;
-    height: 100%;
-    box-sizing: border-box;
-    padding: 8%;
-    border-radius: 2px;
-    background-color: var(--file-paper);
-    background-image: var(--file-grain-light);
-    box-shadow: inset 0 0 0 1px var(--file-manila-edge);
+    background-image: linear-gradient(270deg, var(--fold), transparent 7%), var(--file-grain-light);
+    box-shadow: var(--page-line);
 }
 
 .folder-viewer-text {
@@ -1179,6 +1450,10 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
     margin-top: 0.35em;
     overflow: auto;
     white-space: pre-line;
+}
+
+.folder-viewer-desc-words {
+    display: block;
 }
 
 .folder-viewer-item {
@@ -1277,6 +1552,17 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
     opacity: 0;
 }
 
+/* The picture and its clip look like the small ones, only bigger. */
+.folder-viewer .folder-viewer-print {
+    box-shadow:
+        0 calc(1px * var(--grow)) calc(2px * var(--grow)) var(--file-shadow),
+        0 calc(6px * var(--grow)) calc(14px * var(--grow)) rgba(0, 0, 0, 0.18);
+}
+
+.folder-viewer .design-file-clip {
+    min-width: calc(7px * var(--grow));
+}
+
 .folder-viewer-arrow,
 .folder-viewer-close {
     position: absolute;
@@ -1306,7 +1592,6 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
 }
 
 .folder-viewer-arrow:disabled {
-    opacity: 0.28;
     cursor: default;
 }
 
@@ -1336,29 +1621,228 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
     border: 0;
 }
 
-/* Phone: the photo page stays centered. The cover swings left, and only
-   its right edge stays on screen. Notes sit on a card at the bottom. */
+/* A second tap on the picture closes it, so it must not select it instead. */
+.folder-viewer.is-phone .folder-viewer-file {
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+/* Upright phone: one page of the open folder fills the screen, and the page
+   beside it shows at the edge. For a left page the folder slides over by one
+   page. Notes sit on a card at the bottom. */
+.folder-viewer.is-single .design-file-stage {
+    transition-duration: var(--file-turn);
+}
+
 .folder-viewer.is-single .design-file.is-open .design-file-stage {
     transform: none;
 }
 
-.folder-viewer.is-single .design-file.is-open .design-file-cover {
-    opacity: 1;
-    pointer-events: none;
-    transform: perspective(2200px) rotateY(-178deg);
+.folder-viewer.is-single.is-left .design-file.is-open .design-file-stage {
+    transform: translateX(var(--w));
 }
 
-.folder-viewer.is-single .design-file-cover .design-file-face.is-inside {
+.folder-viewer.is-single .design-file.is-open .design-file-cover {
+    opacity: 1;
+    pointer-events: auto;
+    transform: perspective(2200px) rotateY(-180deg);
+}
+
+.folder-viewer .design-file-sheet {
+    display: block;
     padding: 0;
+}
+
+/* The notes of the first design, placed like those on the pages after it. */
+.folder-viewer .design-file-sheet.is-text {
+    display: grid;
+    grid-template-rows: none;
+    place-items: stretch;
+    padding: calc((var(--w) - var(--edge)) * 0.1) calc((var(--w) - var(--edge)) * 0.09);
+}
+
+.folder-viewer:is(.is-single, .is-spread) .folder-viewer-face.is-back {
+    display: block;
+    padding: 0;
+}
+
+/* A computer: both pages at once, each with a design and its card. */
+.folder-viewer-notes {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: stretch;
+    padding: 10% 9%;
+    box-sizing: border-box;
+}
+
+.folder-viewer.is-spread .folder-viewer-phone-photo {
+    top: var(--photo-top, 0px);
+    height: var(--photo-h, 100%);
+    align-items: center;
+    padding: 0;
+    transform:
+        translateY(calc(var(--lift, 0) * var(--photo-up, 0px)))
+        scale(calc(1 - var(--lift, 0) * var(--photo-less, 0)));
+    transition: transform 0.45s cubic-bezier(0.22, 0.8, 0.24, 1);
+}
+
+.folder-viewer.is-spread .folder-viewer-card {
+    top: calc(100% - var(--peek));
+    bottom: auto;
+    transform: translateY(calc(var(--lift, 0) * (var(--peek) - var(--card-h))));
+}
+
+.folder-viewer.is-spread .folder-viewer-card-head {
+    gap: 14px;
+    padding: 0 calc(var(--w) * 0.045);
+    font-size: clamp(11px, calc(var(--w) * 0.026), 16px);
+    cursor: pointer;
+}
+
+.folder-viewer-card-item {
+    flex: none;
+    color: var(--file-ink-soft);
+    font: 400 0.9em/1 var(--file-font-body);
+    letter-spacing: 0;
+}
+
+.folder-viewer.is-spread .folder-viewer-card-chev {
+    font-size: 0.8em;
+}
+
+.folder-viewer.is-spread .folder-viewer-card-body {
+    padding: 12px calc(var(--w) * 0.045) 20px;
+}
+
+.folder-viewer.is-spread .folder-viewer-card-scroll {
+    font-size: clamp(11px, calc(var(--w) * 0.025), 15px);
+}
+
+/* A folder with a single design, on a computer. The left half is the cover:
+   bare card, a little shorter than the back and not lying quite flat, with the
+   contents list written on it. Enlarged, the notes are on a sheet of their own,
+   and the corners stay small. */
+:is(.design-slot, .folder-viewer).is-bare .design-file.is-open .design-file-cover {
+    transform: perspective(2200px) rotateY(-178deg);
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.is-bare .design-file-cover .design-file-face.is-inside {
+    top: calc(var(--edge) + var(--h) * 0.005);
+    border-radius: var(--round) 3px 3px var(--round);
+    background-color: var(--file-manila-inside);
+    box-shadow:
+        inset 0 0 0 1px var(--file-manila-edge),
+        inset 0 0 calc(var(--w) * 0.07) rgba(122, 82, 30, 0.18);
+}
+
+.is-bare .design-file.is-open .design-file-back {
+    border-radius: 3px var(--round) var(--round) 3px;
+}
+
+.is-bare .design-file.is-open .design-file-stage::before {
+    opacity: 0;
+}
+
+.is-bare .design-file.is-open .design-file-stage::after {
+    opacity: 1;
+}
+
+.is-bare .design-file-cover .design-file-face.is-inside::before,
+.is-bare .design-file-pages::before {
+    content: none;
+}
+
+.is-bare .design-file-page .design-file-face.is-front,
+.is-bare .folder-viewer-face.is-front {
+    border-radius: 2px;
+    background-image: var(--file-grain-light);
+    box-shadow: 1px 1px 0 var(--file-manila-edge), 2px 4px 10px var(--file-shadow);
+}
+
+.is-bare .design-file-sheet {
+    inset: 0;
+    overflow: visible;
+    background: none;
+    box-shadow: none;
+}
+
+.design-slot.is-bare .design-file-sheet,
+.folder-viewer.is-bare .folder-viewer-notes,
+.folder-viewer.is-bare .folder-viewer-was-page.is-contents {
+    padding: 12% 11%;
+}
+
+.folder-viewer.is-bare .design-file {
+    --round: 6px;
+}
+
+.folder-viewer.is-bare .folder-viewer-text {
+    position: relative;
+    z-index: 1;
+    padding: 8%;
+    box-sizing: border-box;
+    border-radius: 2px;
     background-color: var(--file-paper);
     background-image: var(--file-grain-light);
     box-shadow: inset 0 0 0 1px var(--file-manila-edge);
 }
 
-.folder-viewer-sheet.is-blank {
-    width: 100%;
-    height: 100%;
-    padding: 0;
+/* The sheet comes down on the list at once, before the folder is on its way. */
+.folder-viewer.is-bare.is-from-page .folder-viewer-text {
+    animation-duration: 0.15s;
+    animation-delay: 0s;
+}
+
+.folder-viewer.is-bare .folder-viewer-notes .folder-viewer-was {
+    width: var(--small-w);
+    height: calc(var(--small-h) * 0.97);
+}
+
+.folder-viewer.is-spread.is-bare .folder-viewer-phone-photo {
+    padding: 8% 7% 7%;
+}
+
+/* The same places without the 3D, for the time that no page is turning. */
+.folder-viewer-file.is-flat .folder-viewer-leaf,
+.folder-viewer-file.is-flat .design-file-cover,
+.folder-viewer-file.is-lifting .folder-viewer-leaf,
+.folder-viewer-file.is-lifting .design-file-cover {
+    transition: none;
+}
+
+.folder-viewer-file.is-flat .folder-viewer-leaf {
+    transform: none;
+    transform-style: flat;
+}
+
+.folder-viewer-file.is-flat .folder-viewer-leaf.is-turned,
+.folder-viewer:is(.is-single, .is-spread) .folder-viewer-file.is-flat .design-file-cover {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateX(-100%);
+    transform-style: flat;
+}
+
+.folder-viewer-file.is-flat .folder-viewer-face,
+.folder-viewer-file.is-flat .design-file-face {
+    backface-visibility: visible;
+    -webkit-backface-visibility: visible;
+}
+
+.folder-viewer-file.is-flat .folder-viewer-face.is-back,
+.folder-viewer-file.is-flat .design-file-cover .design-file-face.is-inside {
+    transform: none;
+}
+
+.folder-viewer-file.is-flat .folder-viewer-leaf.is-turned .folder-viewer-face.is-front,
+.folder-viewer-file.is-flat .folder-viewer-leaf:not(.is-turned) .folder-viewer-face.is-back,
+.folder-viewer-file.is-flat .design-file-cover .design-file-face.is-front {
+    visibility: hidden;
 }
 
 .folder-viewer.is-single .folder-viewer-file {
@@ -1421,8 +1905,12 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
     box-shadow: 0 0 0 1px rgba(92, 62, 24, 0.14), 0 -6px 18px rgba(0, 0, 0, 0.16);
     transform: translateY(calc((1 - var(--lift, 0)) * (var(--card-h) - var(--peek))));
     transition: transform 0.45s cubic-bezier(0.22, 0.8, 0.24, 1);
-    pointer-events: auto;
+    pointer-events: none;
     overflow: hidden;
+}
+
+.folder-viewer-phone.is-current .folder-viewer-card {
+    pointer-events: auto;
 }
 
 .folder-viewer.is-notes-dragging .folder-viewer-card,
@@ -1454,6 +1942,8 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
 .folder-viewer-card-title {
     flex: 1 1 auto;
     min-width: 0;
+    /* This font draws taller than its line, and the overflow would crop it. */
+    line-height: 1.5;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1481,6 +1971,8 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
     overflow: auto;
     overscroll-behavior: contain;
     touch-action: pan-y;
+    user-select: text;
+    -webkit-user-select: text;
     scrollbar-width: none;
     padding: 0;
     color: var(--file-ink);
@@ -1575,6 +2067,25 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
         transform: none;
     }
 
+    /* Only the right half opens here, so it keeps the shadow it has closed. */
+    .design-file.is-open .design-file-stage::before {
+        opacity: 0;
+    }
+
+    .design-file.is-open .design-file-stage::after {
+        opacity: 1;
+    }
+
+    .design-slot .design-file.is-open .design-file-stage::before,
+    .folder-viewer:is(.is-single, .is-spread) .design-file.is-open .design-file-stage::before {
+        opacity: 1;
+    }
+
+    .design-slot .design-file.is-open .design-file-stage::after,
+    .folder-viewer:is(.is-single, .is-spread) .design-file.is-open .design-file-stage::after {
+        opacity: 0;
+    }
+
     .design-file-cover {
         transition: opacity 0.3s linear;
     }
@@ -1595,6 +2106,29 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
         pointer-events: none;
     }
 
+    /* Both pages of an open folder stay on show, without the turning. */
+    .design-slot .design-file-stage,
+    .design-slot .design-file-cover,
+    .design-slot .design-file-page {
+        transition: none;
+    }
+
+    .design-slot .design-file.is-open .design-file-stage {
+        transform: translateX(calc(var(--w) * 0.5));
+    }
+
+    .design-slot .design-file.is-open .design-file-cover {
+        transform: perspective(2200px) rotateY(-180deg);
+        opacity: 1;
+        pointer-events: auto;
+    }
+
+    .design-slot .design-file-page.is-turned {
+        transform: perspective(2200px) rotateY(-180deg);
+        opacity: 1;
+        pointer-events: auto;
+    }
+
     .folder-viewer-leaf {
         transition: opacity 0.3s linear;
     }
@@ -1609,10 +2143,15 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
         transform: none;
     }
 
-    .folder-viewer.is-single .folder-viewer-card,
+    .folder-viewer.is-spread .design-file.is-open .design-file-stage {
+        transform: translateX(calc(var(--w) * 0.5));
+    }
+
     .folder-viewer.is-single .folder-viewer-print,
     .folder-viewer.is-single .design-file-clip-box,
-    .folder-viewer.is-single .folder-viewer-card-chev {
+    .folder-viewer.is-spread .folder-viewer-phone-photo,
+    .folder-viewer .folder-viewer-card,
+    .folder-viewer .folder-viewer-card-chev {
         transition-duration: 0.01s;
     }
 

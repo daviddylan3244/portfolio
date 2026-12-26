@@ -31,6 +31,25 @@
   pointer-events: none;
 }
 
+/* Beside a notch it starts from the color of that strip (App.css), the sheen
+   as well. */
+.has-notch .landing-container {
+  isolation: isolate;
+}
+
+.has-notch .landing-container::before {
+  z-index: -2;
+}
+
+.has-notch .landing-container::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--notch-fade);
+  pointer-events: none;
+}
+
 .content-wrapper {
   position: relative;
   display: flex;

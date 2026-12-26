@@ -8,6 +8,8 @@
 // arrived yet, the small one is shown first and the big one fades in over it,
 // even in the middle of a pinch.
 
+import { notch } from './pastNotch';
+
 const MAX_SCALE = 4;
 // Let go below this and the photo returns to its frame.
 const CLOSE_BELOW = 1.15;
@@ -63,12 +65,13 @@ export function createPhotoZoom({ findPhoto, loadSharp, onOpen, reducedMotion = 
     };
 
     // The photo covers the screen, or is centred when it is smaller than it.
+    // Beside a notch the screen starts a little before the page does.
     const boundsAt = (z, scale) => {
-        const spareX = window.innerWidth - z.width * scale;
+        const spareX = window.innerWidth + notch - z.width * scale;
         const spareY = window.innerHeight - z.height * scale;
         return {
-            lowX: spareX < 0 ? spareX : spareX / 2,
-            highX: spareX < 0 ? 0 : spareX / 2,
+            lowX: (spareX < 0 ? spareX : spareX / 2) - notch,
+            highX: (spareX < 0 ? 0 : spareX / 2) - notch,
             lowY: spareY < 0 ? spareY : spareY / 2,
             highY: spareY < 0 ? 0 : spareY / 2,
         };
@@ -108,7 +111,7 @@ export function createPhotoZoom({ findPhoto, loadSharp, onOpen, reducedMotion = 
     const rest = (z, speedX = 0, speedY = 0) => {
         const scale = clamp(z.scale, 1, z.most);
         // Pulled past the limit, it comes back around the middle of the screen.
-        const midX = window.innerWidth / 2;
+        const midX = (window.innerWidth - notch) / 2;
         const midY = window.innerHeight / 2;
         const x = midX - ((midX - z.x) / z.scale) * scale;
         const y = midY - ((midY - z.y) / z.scale) * scale;

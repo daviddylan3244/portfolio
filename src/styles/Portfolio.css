@@ -267,7 +267,8 @@ li {
   font-size: 1rem;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 768px),
+  (orientation: landscape) and (max-width: 1024px) and (max-height: 500px) {
   .resume-container {
     --resume-width: 100%;
     width: 100%;
@@ -362,6 +363,111 @@ li {
     grid-template-columns: 1fr;
     gap: 0.2rem;
     margin-bottom: 1.35rem;
+  }
+}
+
+/* A phone held sideways: the text has the size it has upright, and there is
+   room for two columns. The whole picture shows, the contact lines are under it
+   and the bio beside it. Nothing to read is ever under the notch. */
+@media (orientation: landscape) and (max-width: 1024px) and (max-height: 500px) {
+  .resume-container {
+    --resume-side: max(1.5rem, calc(var(--notch, 0px) + 0.9rem));
+    max-width: calc(740px + 2 * var(--resume-side));
+    margin-inline: auto;
+    padding: 0 var(--resume-side) 4rem;
+  }
+
+  .resume-name {
+    margin-bottom: 1rem;
+    font-size: clamp(1.15rem, 4.2cqi, 1.65rem);
+    white-space: nowrap;
+  }
+
+  .resume-intro {
+    display: grid;
+    grid-template-columns: 252px minmax(0, 1fr);
+    grid-template-areas:
+      "picture bio"
+      "place bio"
+      "links bio";
+    grid-template-rows: auto auto 1fr;
+    align-items: start;
+    gap: 0 1.5rem;
+    max-width: none;
+    padding: 18px;
+    border-radius: 10px;
+    background: #111111;
+    margin-bottom: 2rem;
+  }
+
+  .resume-portrait-frame {
+    grid-area: picture;
+    width: 100%;
+    aspect-ratio: 1000 / 667;
+  }
+
+  .contact-section {
+    display: contents;
+  }
+
+  .location {
+    grid-area: place;
+    margin: 0.85rem 0 0.5rem;
+    font-size: 0.875rem;
+  }
+
+  .social-links {
+    grid-area: links;
+    font-size: 0.8125rem;
+  }
+
+  .social-links > div + div {
+    margin-top: 0;
+  }
+
+  .social-links a {
+    min-height: 34px;
+  }
+
+  .resume-container .resume-bio {
+    grid-area: bio;
+    margin-top: 0;
+  }
+
+  .resume-intro + .resume-section {
+    padding-top: 2rem;
+  }
+
+  .resume-section {
+    margin-top: 2.5rem;
+  }
+
+  .resume-section h2 {
+    margin-bottom: 1.25rem;
+  }
+
+  .resume-role,
+  .resume-card {
+    margin-bottom: 1.25rem;
+  }
+
+  .resume-role-head {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "title dates"
+      "meta dates";
+  }
+
+  .resume-role-dates {
+    justify-self: end;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .skill-group {
+    grid-template-columns: 11rem minmax(0, 1fr);
+    gap: 0.2rem 1.25rem;
+    margin-bottom: 1rem;
   }
 }
 
