@@ -17,14 +17,14 @@ const Portfolio = () => {
                     </button>
                     <button 
                         className="menu-item"
-                        onClick={() => navigate('/clothing')}
+                        onClick={() => navigate('/photography')}
                     >
                         Photography
                     </button>
                 </div>
                 <button 
                     className="menu-item"
-                    onClick={() => navigate('/graffiti')}
+                    onClick={() => navigate('/design-work')}
                 >
                     Design Work
                 </button>

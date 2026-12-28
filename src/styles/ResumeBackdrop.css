@@ -57,3 +57,15 @@
   user-select: none;
   -webkit-user-select: none;
 }
+
+.resume-backdrop-tube {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  animation: resume-tube-in 400ms linear;
+}
+
+@keyframes resume-tube-in {
+  from { opacity: 0; }
+}

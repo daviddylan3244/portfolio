@@ -1,0 +1,389 @@
+/* A pile of polaroids. Each one is laid out as big as it gets, and lies there
+   smaller and turned: drawn smaller it stays sharp in every browser. */
+.design-pile {
+    position: relative;
+    display: block;
+    flex: none;
+    width: min(100cqw, calc(100cqh * 0.82));
+    aspect-ratio: 0.82;
+}
+
+/* The room between the polaroids is paper: the page number is under it. */
+.design-file-mount.is-pile {
+    margin: 0 -5% 4%;
+    pointer-events: none;
+}
+
+.design-file-page .design-file-face.is-front.is-pile,
+.design-file-page .design-file-face.is-reverse.is-pile {
+    padding-top: 8%;
+}
+
+.design-pola {
+    position: absolute;
+    display: block;
+    box-sizing: border-box;
+    container-type: inline-size;
+    background: #fffdf8;
+    box-shadow:
+        0 0 0 1px rgba(92, 62, 24, 0.16),
+        0 calc(2px * var(--grow)) calc(4px * var(--grow)) rgba(45, 28, 8, 0.3),
+        0 calc(7px * var(--grow)) calc(16px * var(--grow)) rgba(45, 28, 8, 0.26);
+    transform: translate(-50%, -50%) translate(var(--dx), var(--dy)) rotate(var(--turn)) scale(var(--rest));
+    transition: transform 0.4s cubic-bezier(0.3, 0.8, 0.3, 1);
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.design-pola.is-up {
+    transform: translate(-50%, -50%) translate(0, 0) rotate(0deg) scale(1);
+    pointer-events: auto;
+}
+
+/* --unit is the side of a square as big as the picture. */
+.design-pola-photo {
+    position: absolute;
+    top: calc(var(--unit) * 0.067);
+    left: calc(var(--unit) * 0.058);
+    display: block;
+    width: calc(100cqw - var(--unit) * 0.116);
+    aspect-ratio: var(--shape);
+    overflow: hidden;
+    background: #fff center / cover no-repeat;
+}
+
+.design-pola-photo::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+
+.design-pola-photo img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+}
+
+.design-pola-photo img.is-ready {
+    opacity: 1;
+}
+
+.design-pola-words {
+    position: absolute;
+    right: 5cqw;
+    bottom: 0;
+    left: 5cqw;
+    display: grid;
+    place-items: center;
+    height: calc(var(--unit) * 0.28);
+    color: var(--file-ink);
+    font: calc(var(--unit) * 0.0826)/1.2 var(--file-font-type);
+    text-align: center;
+}
+
+/* The mouse and a finger meet these, which stay where the polaroids lie. */
+.design-pile-zone {
+    position: absolute;
+    display: block;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    transform: translate(-50%, -50%) rotate(var(--turn));
+    cursor: pointer;
+    pointer-events: auto;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.design-pile-zone:focus-visible {
+    outline: 2px dashed rgba(43, 34, 25, 0.6);
+    outline-offset: 2px;
+}
+
+.design-pile.is-big .design-pile-zone {
+    cursor: default;
+}
+
+/* What a tap on a phone is for, and a click with the description up. */
+.design-pile.is-big.is-pushed .design-pile-zone,
+.folder-viewer.is-phone .design-pile .design-pile-zone,
+.folder-viewer.is-phone .design-pola {
+    cursor: pointer;
+}
+
+.design-pile.is-still .design-pile-zone,
+.design-pile.is-still .design-pola {
+    pointer-events: none;
+}
+
+/* The description pushes them, so they move along with its card. */
+.design-pile.is-pushed .design-pola {
+    transition: transform 0.45s cubic-bezier(0.22, 0.8, 0.24, 1);
+}
+
+.folder-viewer.is-single.is-notes-dragging .design-pola {
+    transition: none;
+}
+
+.folder-viewer.is-single.is-closing .design-pola {
+    transition: transform var(--file-open) var(--file-ease);
+}
+
+/* The index: a board of inner lines only, like the slip in a library book. */
+.design-index {
+    position: absolute;
+    inset: 0;
+    display: block;
+    container-type: inline-size;
+    color: var(--file-ink);
+    font-family: var(--file-font-type);
+    text-align: left;
+}
+
+.design-index-title {
+    position: absolute;
+    top: 11.5cqw;
+    left: 10cqw;
+    font-size: 5.6cqw;
+    line-height: 1.2;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+}
+
+.design-index-board {
+    position: absolute;
+    top: 25cqw;
+    right: 9cqw;
+    left: 9cqw;
+    display: block;
+    --rule: 0.42cqw solid rgba(43, 34, 25, 0.48);
+}
+
+.design-index-row {
+    display: grid;
+    grid-template-columns: 15cqw minmax(0, 1fr) 17cqw;
+    width: 100%;
+    height: 12.4cqw;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-bottom: var(--rule);
+    border-radius: 0;
+    background: none;
+    color: inherit;
+    font: 3.9cqw/1.25 var(--file-font-type);
+    text-align: left;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.design-index-row:last-child {
+    border-bottom: 0;
+}
+
+.design-index-row > span {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    padding: 0.8cqw 3cqw 0;
+    border-right: var(--rule);
+}
+
+.design-index-row > span:first-child,
+.design-index-row > span:last-child {
+    justify-content: center;
+    padding-right: 0;
+    padding-left: 0;
+}
+
+.design-index-row > span:last-child {
+    border-right: 0;
+}
+
+.design-index-row.is-head {
+    height: 8.4cqw;
+    color: var(--file-ink-soft);
+    font-size: 2.9cqw;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+}
+
+.design-index-row.is-entry {
+    cursor: pointer;
+    transition: background-color 0.15s linear;
+}
+
+.design-index-name > span {
+    text-decoration: underline transparent;
+    text-decoration-thickness: 0.3cqw;
+    text-underline-offset: 0.24em;
+    transition: text-decoration-color 0.15s linear;
+}
+
+.design-index-stamp,
+.design-page-no {
+    display: block;
+    color: var(--file-stamp);
+    font: calc(var(--w) * 0.058)/1 var(--file-font-type);
+    opacity: 0.86;
+    transform: rotate(var(--turn));
+}
+
+.design-index-stamp,
+.design-page-no {
+    transition: transform 0.2s cubic-bezier(0.3, 0.8, 0.3, 1);
+}
+
+/* The number of a page, in its top right corner. */
+.design-page-no {
+    position: absolute;
+    top: calc(var(--w) * 0.075);
+    right: calc(var(--w) * 0.08);
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    pointer-events: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+/* A click on it leads back to the index. */
+.design-page-no.is-back {
+    cursor: pointer;
+    pointer-events: auto;
+}
+
+.design-page-no.is-back::after {
+    content: "";
+    position: absolute;
+    inset: -0.3em -0.5em;
+}
+
+/* 48 px for a finger. */
+.folder-viewer.is-phone .design-page-no.is-back::after {
+    inset: calc((1em - 48px) / 2) calc((0.55em - 48px) / 2);
+}
+
+.design-page-no:focus-visible {
+    outline: 2px dashed rgba(43, 34, 25, 0.6);
+    outline-offset: 4px;
+}
+
+@media (hover: hover) {
+    .design-index:not(.is-still) .design-index-row.is-entry:hover {
+        background-color: rgba(178, 40, 31, 0.08);
+    }
+
+    .design-index:not(.is-still) .design-index-row.is-entry:hover .design-index-name > span {
+        text-decoration-color: currentColor;
+    }
+
+    .design-index:not(.is-still) .design-index-row.is-entry:hover .design-index-stamp,
+    .design-page-no.is-back:hover {
+        transform: rotate(var(--turn)) scale(1.22);
+    }
+}
+
+.design-index-row.is-entry:active {
+    background-color: rgba(178, 40, 31, 0.14);
+}
+
+.design-index-row.is-entry:focus-visible {
+    outline: 2px dashed rgba(43, 34, 25, 0.6);
+    outline-offset: -2px;
+}
+
+.design-index.is-still .design-index-row {
+    pointer-events: none;
+}
+
+.design-file-sheet.is-index {
+    padding: 0;
+}
+
+/* An upright phone: the picture starts below the number, until the notes come
+   up and it gets small enough to lie beside it. */
+.folder-viewer-phone-photo.is-below-number {
+    padding-top: calc(6vw + (var(--w) * 0.165 - 6vw) * (1 - var(--lift, 0)));
+    transition: padding-top 0.45s cubic-bezier(0.22, 0.8, 0.24, 1);
+}
+
+/* With short notes it stays too wide for that. */
+.folder-viewer-phone-photo.is-below-number.stays-below {
+    padding-top: calc(var(--w) * 0.165);
+}
+
+.folder-viewer.is-notes-dragging .folder-viewer-phone-photo.is-below-number {
+    transition: none;
+}
+
+/* The words of the last design, on the page beside it in the small folder. */
+.design-file-notes {
+    display: block;
+    margin: 0.9em 0 0;
+    font: max(7px, calc(var(--w) * 0.036))/1.6 var(--file-font-body);
+    color: var(--file-ink);
+    white-space: pre-line;
+}
+
+/* The cart graphic under the notes. It stays in view while the words scroll. */
+.folder-viewer-card-body.has-cart {
+    flex-direction: column;
+}
+
+.folder-viewer-card-foot {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: flex-end;
+    margin-top: 0.45rem;
+}
+
+/* An upright phone has just enough room for all the words above the graphic. */
+.folder-viewer.is-single .folder-viewer-card-foot {
+    margin: 3px 0 -5px;
+}
+
+.folder-viewer-card-foot .cart-dash {
+    --size: 44px;
+}
+
+/* "Added to cart", in the writing of the notes, a little smaller on an upright
+   phone. */
+.folder-viewer-card-foot .cart-line {
+    color: var(--file-ink);
+    font: 400 clamp(11px, calc(var(--w) * 0.034), 12.5px)/1.4 "Courier Prime", "Courier New", monospace;
+}
+
+.folder-viewer.is-spread .cart-line,
+.folder-viewer-text .cart-line {
+    font-size: clamp(11px, calc(var(--w) * 0.025), 15px);
+}
+
+/* Beside a design there is little room: the foot goes a little into the edge of
+   the page. */
+.folder-viewer-text.has-cart {
+    overflow: visible;
+}
+
+.folder-viewer-text .folder-viewer-card-foot {
+    margin: auto 0 -11px;
+}
+
+.folder-viewer-text .folder-viewer-card-foot .cart-dash {
+    --size: 40px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .design-pola,
+    .design-index-stamp,
+    .design-page-no,
+    .folder-viewer-phone-photo.is-below-number,
+    .design-pile.is-pushed .design-pola,
+    .folder-viewer.is-single.is-closing .design-pola {
+        transition: none;
+    }
+}

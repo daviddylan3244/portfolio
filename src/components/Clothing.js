@@ -4,9 +4,17 @@ import '../styles/Header.css';
 import '../styles/Clothing.css';
 import photoManifest from '../data/photo-manifest.json';
 import photoInfo from '../data/photo-info.json';
+import photoLight from '../data/photo-light.json';
+import photosLeftOut from '../data/photos-left-out.json';
 import { createTextReveal, setMarkedText } from '../utils/textReveal';
 import { buildPhotoSearchIndex, searchPhotos } from '../utils/photoSearch';
 import { createPhotoZoom } from '../utils/photoZoom';
+import { SECTIONS, createSectionDecks, hasSection } from '../utils/photoSections';
+import { createSectionMarks } from '../utils/sectionMarks';
+import { createPhotoLoader } from '../utils/photoLoader';
+import { CAN_GLIDE, createPhotoRows } from '../utils/photoRows';
+import { createPhotoHover } from '../utils/photoHover';
+import { CART_MARK_PX, createCartMark } from '../utils/photoCartMark';
 import { fitPastNotch, notch, phoneIsSideways } from '../utils/pastNotch';
 import searchGlass from '../assets/searchglass.png';
 
@@ -37,13 +45,15 @@ const GALLERY_SWEEP_MS = 620;
 const GALLERY_CHAR_MIN_MS = 160;
 const GALLERY_CHAR_EXTRA_MS = 140;
 const GALLERY_TEXT_OUT_MS = 150;
+// When a photo closes, its text goes first and only then the photos behind it come
+// back, so words and photos are never seen over each other.
+const CLOSE_TEXT_OUT_MS = 70;
 
 // ---------------------------------------------------------------------------
 // Tuning
 // ---------------------------------------------------------------------------
 // Desktop at 1440px used (1440 + 120) / 14 px/s at a 120px row height.
 const ROW_SPEED_HEIGHTS_PER_SECOND = (1440 + 120) / 14 / 120;
-const ROW_BUFFER = 1;
 
 // clamp(ITEM_HEIGHT_MIN_PX, ITEM_HEIGHT_VW * 1vw, ITEM_HEIGHT_MAX_PX)
 const ITEM_HEIGHT_MIN_PX = 70;
@@ -61,49 +71,55 @@ const SIDEWAYS_ROW_GAP = 52 / ITEM_HEIGHT_MAX_PX;
 const INTRO_FIRST_DELAY_SECONDS = 0.0;
 // Random wait between later row starts. Irregular, never two at once.
 const INTRO_MIN_GAP_SECONDS = 0.8;
-const INTRO_MAX_GAP_SECONDS = 2.5;
+const INTRO_MAX_GAP_SECONDS = 4;
 // The last intro row aims to start at this time.
 const INTRO_TARGET_SECONDS = 10.0;
-// Sideways on a phone the rows start together. One slow photo can't hold them
-// back for longer than this.
-const INTRO_TOGETHER_MAX_MS = 4000;
+// Sideways on a phone the rows come in together, spread over this much time, so
+// they don't look like one row.
+const INTRO_TOGETHER_SECONDS = 0.9;
+// A row starts with this many photos, or with fewer once it is this late.
+const INTRO_PHOTOS = 4;
+const INTRO_LATE_SECONDS = 2.5;
 const INTRO_PLAY_ONCE_PER_VISIT = true;
 const INTRO_STORAGE_KEY = 'clothing-intro-played';
 
 // Used only if sessionStorage is unavailable.
 let introPlayedThisVisit = false;
 
-// One slow frame (close cleanup, decode, etc.) must not leap the rows.
-const MAX_FRAME_SECONDS = 1 / 32;
-// A drifting photo is handed to the browser as one long, straight glide, so it
-// keeps moving evenly while this code is busy. That takes longer than any
-// photo needs to cross the screen.
-const GLIDE_SECONDS = 30;
-// A glide with less than this left is started again.
-const GLIDE_RENEW_SECONDS = 6;
-// How far this code and a glide may disagree before the glide starts again.
-const GLIDE_SLACK_PX = 0.25;
-// After a stop longer than this, such as leaving the page and coming back, the
-// photos carry on from where they were instead of catching up.
-const GLIDE_CATCH_UP_SECONDS = 2;
+// The browser moves the rows by itself (photoRows.js). This code only looks in
+// every now and then, to take away what has left the screen and to make what is
+// about to come in.
+const LOOK_IN_MS = 100;
+// The rows waiting above and below the screen are made one strip at a time. While
+// the page scrolls that goes on in every frame, for this long at most, and so
+// does filling rows that are already on the screen.
+const BUILD_PAUSE_MS = 24;
+const BUILD_BUDGET_MS = 2;
+const FILL_BUDGET_MS = 5;
+const SCROLLING_MS = 140;
+// Rows made on the side the page comes from hold photos that nobody gets to see,
+// and the others come back sooner for it. So there are only this many of them
+// until the page has been still for a moment.
+const ROWS_LEFT_BEHIND = 1;
+const AT_REST_MS = 900;
+// A row keeps its photos until it is this far off the screen.
+const ROW_LINGER_PX = 48;
 // While the page stays in one spot, a row waiting off screen gets new photos
 // this often, so every photo stays in the mix.
 const WAITING_ROW_SECONDS = 3;
-const CAN_GLIDE = typeof document !== 'undefined'
-    && !!document.timeline
-    && typeof Element.prototype.animate === 'function';
+// This part of all photos may be out at once, on the screen and in the rows
+// waiting around it. The others keep the mix going.
+const PHOTOS_OUT = 0.68;
+// A photo hangs in two places at once only if they are this many rows apart.
+const COPY_ROWS_APART = 5;
+// A row that had to wait for its photos fades in instead of popping up.
+const ROW_FADE_MS = 260;
 
-// Future: each item's speed = baseSpeed * (1 ± this). 0.25 => about ±25%.
-const SPEED_VARIATION = 0;
+// How many photos load at once. A phone only loads this many ahead.
+const LOAD_AT_ONCE = 10;
+const LOAD_AT_ONCE_WHILE_OPENING = 2;
+const PHONE_LOAD_AHEAD = 90;
 
-// Future: vertical sine-wave float. Amplitude in px, speed in radians/sec.
-const SWAY_AMOUNT_PX = 0;
-const SWAY_SPEED = 0;
-
-// Future: slower items render smaller, more faded, and behind faster ones.
-const DEPTH_EFFECT_ENABLED = false;
-
-const REDUCED_MOTION_SPEED_SCALE = 0; // 0 = freeze; try 0.15 for a crawl
 const MOBILE_BREAKPOINT_PX = 768;
 // The photos of a phone held sideways keep the size they have upright. This is
 // the width of that phone upright. A short window on a computer has none, so
@@ -113,19 +129,18 @@ const uprightWidth = () => {
     return shortSide <= 500 ? shortSide : window.innerHeight;
 };
 
-// Extra copies of the library kept in the live pool so the row never has a hole.
-const DESKTOP_POOL_BUFFER = 2;
-const MOBILE_POOL_BUFFER = 0;
-const MOBILE_ROW_BUFFER = 2;
-const DECODE_CONCURRENCY = 8;
 const LOOKAHEAD_SCREENS = 3;
 const FAST_SCROLL_SCREENS = 6;
 const FAST_SCROLL_PX_PER_SEC = 1400;
-const DECODED_CACHE_LIMIT = 400;
-const READY_POOL_MIN_DESKTOP = 72;
-const READY_POOL_MIN_MOBILE = 32;
 const HEIGHT_CHUNK_ROWS = 20;
-const LARGE_HOVER_DELAY_MS = 100;
+// How far from a photo a finger still means that photo, and how far it may move
+// before it is no longer a tap.
+const TAP_SLACK_PX = 12;
+// No photo lights up under the mouse while the page is scrolling past it.
+const HOVER_AFTER_SCROLL_MS = 120;
+// The big file is fetched early when the mouse has come to rest on a photo.
+const LARGE_REST_MS = 140;
+const LARGE_AFTER_SCROLL_MS = 300;
 const LARGE_CROSSFADE_MS = 200;
 const LARGE_CACHE_LIMIT = 8;
 const SEARCH_WIPE_MS = 720;
@@ -141,8 +156,7 @@ const REDUCED_MOTION_VIEWER_MS = 180;
 const VIEWER_GAP_PX = 32;
 const VIEWER_BORDER_MIN_PX = 12;
 const VIEWER_BORDER_MAX_PX = 48;
-const CLOSE_BUTTON_GAP_PX = 10;
-const CLOSE_BUTTON_PX = 44;
+const CART_GAP_PX = 10;
 // Wall label under the enlarged photo: gap below the frame, plus the room the
 // layout keeps free for one line of it at its largest size.
 const CAPTION_GAP_PX = 10;
@@ -150,24 +164,45 @@ const CAPTION_MIN_FONT_PX = 13;
 const CAPTION_MAX_FONT_PX = 16;
 const CAPTION_RESERVE_PX = CAPTION_GAP_PX + Math.ceil(CAPTION_MAX_FONT_PX * 1.3);
 // ---------------------------------------------------------------------------
-// Item library — web-sized photos. src = rows, srcFull = enlarged view.
-// Raise PHOTO_COUNT when a new batch is added. Files are photo-1 through photo-N.
+// Item library. src = the light copy that drifts in the rows, srcFull = the
+// enlarged view. Raise PHOTO_COUNT when a new batch is added, then run
+// "npm run photos:light". Files are photo-1 through photo-N.
 // ---------------------------------------------------------------------------
 const PHOTO_COUNT = 288;
 const PHOTO_DIR = '/photos/Website digital/Photography';
-// 4, 47, 50, 78, 110, 126, 208 and 239 are held out on purpose. 208 has no Large file.
-const EXCLUDED_PHOTOS = [4, 47, 50, 78, 110, 126, 208, 239];
-// Skip numbers that are missing from small or Large (177 has neither file).
-const MISSING_PHOTOS = [177];
+const LIGHT_DIR = '/photos/Website digital/Photography/light';
+// Held out on purpose, except 177, which has no files. 208 has no Large file.
+const EXCLUDED_PHOTOS = photosLeftOut;
 
 const STREAM_LIBRARY = Array.from({ length: PHOTO_COUNT }, (_, index) => index + 1)
-    .filter((number) => !EXCLUDED_PHOTOS.includes(number) && !MISSING_PHOTOS.includes(number))
-    .map((number) => ({
-        number,
-        id: `photo-${number}`,
-        src: `${PHOTO_DIR}/small/small-photo-${number}.jpg${number === 120 ? '?v=2' : ''}`,
-        srcFull: `${PHOTO_DIR}/Large/Large-photo-${number}.jpg${number === 120 ? '?v=2' : ''}`,
-    }));
+    .filter((number) => !EXCLUDED_PHOTOS.includes(number))
+    .map((number) => {
+        const file = `${number}.jpg${number === 120 ? '?v=2' : ''}`;
+        const small = `${PHOTO_DIR}/small/small-photo-${file}`;
+        return {
+            number,
+            id: `photo-${number}`,
+            src: photoLight[number] ? `${LIGHT_DIR}/${photoLight[number]}` : small,
+            // Shown if the light copy doesn't come.
+            srcSmall: small,
+            srcFull: `${PHOTO_DIR}/Large/Large-photo-${file}`,
+        };
+    });
+
+const PHOTO_BY_NUMBER = new Map(STREAM_LIBRARY.map((item) => [item.number, item]));
+
+const AVERAGE_ASPECT = STREAM_LIBRARY.reduce(
+    (sum, { number }) => sum + (ASPECT_BY_NUMBER.get(number) || 1.4),
+    0
+) / STREAM_LIBRARY.length;
+
+// Where a photo was taken, from its details: "Paris, France · 35mm film".
+const PLACE_BY_NUMBER = new Map(STREAM_LIBRARY.map(({ number }) => {
+    const place = String(photoInfo[number]?.details || '').split('·')[0].trim();
+    const region = place.split(',').pop().trim();
+    return [number, { place, region: region === 'NYC' ? 'NY' : region }];
+}));
+const placeOfPhoto = (number) => PLACE_BY_NUMBER.get(number);
 
 // Wall label text, keyed by photo number. Returns null when there is no title.
 // The pads are how close to the edge of the page a title may come. Beside a
@@ -189,7 +224,7 @@ function photoHasDescription(spec) {
 }
 
 function photoNumberInPath(src) {
-    const match = String(src || '').match(/photo-(\d+)\.jpg(?:\?|#|$)/i);
+    const match = String(src || '').match(/photo-(\d+)(?:-[0-9a-f]{8})?\.jpg(?:\?|#|$)/i);
     return match ? Number(match[1]) : null;
 }
 
@@ -294,11 +329,6 @@ function introStartTimes(rowIndexes) {
     });
 }
 
-function hash01(seed) {
-    const x = Math.sin(seed * 12.9898) * 43758.5453;
-    return x - Math.floor(x);
-}
-
 function viewerBorderPx() {
     return Math.round(
         Math.min(
@@ -387,20 +417,6 @@ function startPoseFor(current, to, amount) {
         y: (current.y - to.y * amount) / inv,
         scale: (current.scale - to.scale * amount) / inv,
     };
-}
-
-function urlsMatch(shown, src) {
-    if (!shown || !src) return false;
-    let shownPath = shown;
-    let specPath = src;
-    try {
-        shownPath = decodeURI(shown).split('?')[0];
-        specPath = decodeURI(src).split('?')[0];
-    } catch (err) {
-        shownPath = String(shown).split('?')[0];
-        specPath = String(src).split('?')[0];
-    }
-    return shownPath === specPath || shownPath.endsWith(specPath);
 }
 
 function fitInBox(aspectRatio, maxWidth, maxHeight) {
@@ -621,6 +637,7 @@ async function loadDecodedImage(src, options = {}) {
     if (signal) fetchOptions.signal = signal;
     const response = await fetch(encodeURI(src), fetchOptions);
     throwIfAborted(signal);
+    if (!response.ok) throw new Error(`${response.status} for ${src}`);
     const buffer = await response.arrayBuffer();
     throwIfAborted(signal);
     const meta = readJpegMeta(buffer);
@@ -648,23 +665,6 @@ async function loadDecodedImage(src, options = {}) {
     return { ...loaded, aspectRatio, src };
 }
 
-async function mapWithConcurrency(items, concurrency, fn) {
-    let cursor = 0;
-    const results = new Array(items.length);
-    const worker = async () => {
-        while (cursor < items.length) {
-            const index = cursor;
-            cursor += 1;
-            results[index] = await fn(items[index]);
-        }
-    };
-    const workers = [];
-    const count = Math.max(1, Math.min(concurrency, items.length));
-    for (let i = 0; i < count; i += 1) workers.push(worker());
-    await Promise.all(workers);
-    return results;
-}
-
 function Clothing() {
     const navigate = useNavigate();
     const sectionRef = useRef(null);
@@ -675,8 +675,33 @@ function Clothing() {
         const searchBoard = searchBoardRef.current;
         if (!section || !searchBoard) return undefined;
         section.replaceChildren();
+        const rowTitle = document.createElement('h2');
+        rowTitle.className = 'row-title';
+        rowTitle.textContent = SECTIONS[0].title;
+        section.append(rowTitle);
+        const marks = createSectionMarks();
         searchBoard.replaceChildren();
-        const rows = [];
+        // The rows, the order of the photos and the loading each have a file of
+        // their own. What they need from here comes further down.
+        const stream = createPhotoRows({
+            section,
+            takePhoto: (row, urgent, taken) => takePhoto(row, urgent, taken),
+            returnPhoto: (photo, seen) => returnPhoto(photo, seen),
+            onNewRow: (rowEl) => bindRow(rowEl),
+            onStrip: (strip) => marks.join(strip),
+            onLeave: (slot) => {
+                if (slot === hoverSlot) dropHover(true);
+                marks.leave(slot);
+                if (!viewer) return;
+                if (viewer.slot === slot) viewer.tileGone = true;
+                viewer.departures.forEach((departure) => {
+                    if (departure.slot === slot) departure.tileGone = true;
+                });
+            },
+        });
+        // Every photo in the rows, and the element of each row by its number.
+        const { rows, tiles: pool } = stream;
+        const deck = createSectionDecks([...PHOTO_BY_NUMBER.keys()], placeOfPhoto);
 
         const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         const transitionMs = reducedMotion ? REDUCED_MOTION_VIEWER_MS : OPEN_TRANSITION_MS;
@@ -684,87 +709,21 @@ function Clothing() {
         section.style.setProperty('--stream-open-ease', OPEN_EASING);
         section.style.setProperty('--stream-close-ease', CLOSE_EASING);
 
-        const pool = [];
-        const decodePromises = new Map();
-        const decodedSpecs = new Map();
-        const decodedOrder = [];
+        // Rows of the intro that haven't come in yet, and when they will.
+        const introPlan = new Set();
         const introSchedule = [];
-        let introTogether = null;
+        let introTogether = false;
         let introElapsed = 0;
-        const introEntering = new Set();
-        const startedRows = new Set();
-        const rowPending = new Set();
-        const rowEpoch = [];
-        const rowAssignments = new Map();
-        const libraryByKey = new Map(
-            STREAM_LIBRARY.map((item) => [item.src || item.id, item])
-        );
-        let bag = [];
-        const shownKeys = [];
-        const reserved = new Set();
-        const photoStats =
-            process.env.NODE_ENV !== 'production'
-                ? { unique: 0, fallback: 0, seen: new Set(), firstRepeatAt: null, duplicates: 0 }
-                : null;
-
-        const noteDeal = (key, fallback) => {
-            if (!photoStats || !key) return;
-            if (fallback) photoStats.fallback += 1;
-            else photoStats.unique += 1;
-            const total = photoStats.unique + photoStats.fallback;
-            if (total === 1 || total % 25 === 0) {
-                console.info(
-                    '[photos] deals unique:',
-                    photoStats.unique,
-                    'fallback:',
-                    photoStats.fallback,
-                    'ready:',
-                    readyPoolCount(),
-                    'bag:',
-                    bag.length
-                );
-            }
-        };
-
-        const noteShown = (spec) => {
-            if (!photoStats) return;
-            const key = photoKey(spec);
-            if (!key || photoStats.firstRepeatAt != null) return;
-            if (photoStats.seen.has(key)) {
-                photoStats.firstRepeatAt = photoStats.seen.size;
-                console.info('[photos] unique before first repeat:', photoStats.firstRepeatAt);
-            } else {
-                photoStats.seen.add(key);
-            }
-        };
-        if (photoStats) window.__photoStats = photoStats;
-        const spareRows = [];
-        const spareGallerySlots = [];
+        let introLookedAt = 0;
         let allocatedRows = 0;
-        let smallsInFlight = 0;
         let lastScrollY = 0;
         let lastScrollT = 0;
         let scrollSpeed = 0;
         let scrollDir = 1;
         let rafId = 0;
+        let lookInTimer = 0;
         let running = false;
         let inView = true;
-        let lastTime = 0;
-        // True while the browser is carrying the photos. Only rows driftFrom to
-        // driftTo move; the ones further away wait where they are.
-        let gliding = false;
-        let glideScale = 1;
-        let driftFrom = 0;
-        let driftTo = -1;
-        let timelineShift = 0;
-        const rowDrifts = (row, from = driftFrom, to = driftTo) => (
-            (row >= from && row <= to) || introEntering.has(row)
-        );
-        // Rows that have been on the screen since they were filled. They get new
-        // photos once they leave it.
-        const seenRows = new Set();
-        let seenFrom = 0;
-        let seenTo = -1;
         let viewportWidth = 0;
         let itemHeight = 0;
         let rowGapPx = 0;
@@ -813,22 +772,14 @@ function Clothing() {
         let searchBusy = false;
         let searchGen = 0;
         let searchQuery = '';
-        let searchReturnFadeAt = 0;
-        let gallerySearchFrozen = false;
         let gallerySearchFading = false;
-        let leftFillPaused = false;
-        let searchFadeOutStartedAt = 0;
         let searchReturnQueued = false;
-        let searchGapWatchUntil = 0;
-        let searchGapLastSample = 0;
-        let searchBagBefore = null;
         const searchPool = [];
         const searchRows = [];
         let storedSectionHeight = '';
 
         const layoutRoot = () => (searchActive ? searchBoard : section);
         const activeRows = () => (searchActive ? searchRows : rows);
-        const activePool = () => (searchActive ? searchPool : pool);
 
         const clipOverlayToHeader = () => {
             const header = headerEl();
@@ -875,12 +826,17 @@ function Clothing() {
         const homeFlyer = trackFlyer(makeFlyer());
         let activeFlyer = homeFlyer;
 
+        // Nobody sees this one: a click on the photo or beside it closes it. It is for
+        // keyboards and screen readers.
         const closeBtn = document.createElement('button');
         closeBtn.type = 'button';
         closeBtn.className = 'stream-close';
-        closeBtn.setAttribute('aria-label', 'Close');
-        closeBtn.textContent = '×';
+        closeBtn.textContent = 'Close photo';
         closeBtn.hidden = true;
+        const cartMark = createCartMark('is-corner', () => (
+            [panelTitle, panelYear, panelDetails, panelText, panelLinks]
+        ));
+        cartMark.el.hidden = true;
 
         // Sits outside the flyer so it does not scale with the opening photo.
         // pointer-events stay off, so taps on it reach the overlay underneath.
@@ -922,13 +878,12 @@ function Clothing() {
         panelInner.append(panelCopy, panelRule, panelText, panelLinks);
         panel.append(panelInner);
 
-        document.body.append(overlay, closeBtn, caption);
+        document.body.append(overlay, closeBtn, cartMark.el, caption);
         if (GALLERY_PANEL_ENABLED) document.body.append(panel);
 
         const menuEl = section.parentElement
             ? section.parentElement.querySelector('.header-nav')
             : null;
-        const rowPose = [];
         const fineHover = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
         let pointerX = 0;
         let pointerY = 0;
@@ -950,45 +905,11 @@ function Clothing() {
         let scrollLockPad = '';
         let suppressScroll = false;
         let postCloseFrame = 0;
-        let quietRows = new Set();
-        let quietRowsUntil = 0;
+        // While a photo is open the rows keep the size they have. A change of the
+        // window in that time is caught up on afterwards.
         let layoutHeld = false;
-        let layoutHeldUntil = 0;
-        let positionWriter = 'tick';
-        let rowSyncUntil = 0;
-        let rowSyncLast = new Map();
-        const ROW_SYNC_PROBE = process.env.NODE_ENV !== 'production';
-        const layoutWritesQuiet = () => layoutHeld || performance.now() < layoutHeldUntil;
-        const holdLayoutWrites = () => {
-            layoutHeld = true;
-        };
-        const releaseLayoutWrites = (holdMs = 1600) => {
-            layoutHeld = false;
-            layoutHeldUntil = performance.now() + holdMs;
-        };
-        const runAsWriter = (name, fn) => {
-            const prev = positionWriter;
-            positionWriter = name;
-            try {
-                return fn();
-            } finally {
-                positionWriter = prev;
-            }
-        };
+        let resizeMissed = false;
         let deferredFlyers = [];
-        let closeProbe = null;
-        const CLOSE_PROBE = process.env.NODE_ENV !== 'production';
-        const rowLayoutQuiet = (rowIndex) => {
-            if (rowIndex == null || rowIndex < 0) return false;
-            if (viewer) {
-                if (viewer.homeRow === rowIndex) return true;
-                if (viewer.departures?.some((dep) => dep.homeRow === rowIndex)) return true;
-            }
-            return quietRows.has(rowIndex) && performance.now() < quietRowsUntil;
-        };
-        const pageStartedAt = performance.now();
-
-        let streamOriginX = 0;
         let streamOriginY = 0;
         let viewOriginX = 0;
         let viewOriginY = 0;
@@ -996,7 +917,6 @@ function Clothing() {
             const rect = layoutRoot().getBoundingClientRect();
             viewOriginX = rect.left;
             viewOriginY = rect.top;
-            streamOriginX = rect.left + (window.scrollX || window.pageXOffset || 0);
             streamOriginY = rect.top + pageScroll();
         };
         const viewportPan = () => {
@@ -1136,7 +1056,7 @@ function Clothing() {
             return window.innerHeight;
         };
 
-        const visibleBounds = () => {
+        const visibleBounds = (margin = 0) => {
             // Viewport coordinates of row 0 — not document Y + scroll. Mixing
             // those after body scroll-lock was mounting the top-of-page rows
             // while the user was looking further down. Open bands push later
@@ -1144,8 +1064,8 @@ function Clothing() {
             cacheStreamOrigin();
             // On mobile the header is pinned, so rows fully behind it are
             // above the content area. Desktop still starts at the viewport top.
-            const viewTop = window.innerWidth < MOBILE_BREAKPOINT_PX ? chromeBottomPx() : 0;
-            const viewBottom = viewHeight();
+            const viewTop = (window.innerWidth < MOBILE_BREAKPOINT_PX ? chromeBottomPx() : 0) - margin;
+            const viewBottom = viewHeight() + margin;
             const stride = stridePx();
             if (!(stride > 0)) return { first: 0, last: 0 };
             const extent = itemHeight + labelClearancePx(itemHeight);
@@ -1196,7 +1116,7 @@ function Clothing() {
             document.documentElement.style.overflow = 'hidden';
             document.addEventListener('touchmove', blockTouchScroll, { passive: false });
             cacheStreamOrigin();
-            holdLayoutWrites();
+            layoutHeld = true;
         };
 
         const unlockScroll = () => {
@@ -1226,391 +1146,134 @@ function Clothing() {
             });
         };
 
-        const avgAspect = () => {
-            let sum = 0;
-            let count = 0;
-            decodedSpecs.forEach((spec) => {
-                if (spec && spec.aspectRatio) {
-                    sum += spec.aspectRatio;
-                    count += 1;
-                }
-            });
-            return count ? sum / count : 1.4;
-        };
+        // The size of everything in the rows, for photoRows.js.
+        const fitStream = () => stream.setSize({
+            width: viewportWidth,
+            height: itemHeight,
+            gap: itemGap,
+            notch,
+            speed: baseSpeed,
+        });
 
-        const computePerRow = () => {
-            const isMobile = window.innerWidth <= MOBILE_BREAKPOINT_PX;
-            const buffer = isMobile ? MOBILE_POOL_BUFFER : DESKTOP_POOL_BUFFER;
-            const typicalStride = itemHeight * avgAspect() + itemGap;
-            return Math.max(
-                3,
-                Math.ceil((viewportWidth + itemHeight * 2) / typicalStride) + buffer
-            );
-        };
+        const widthPerPhoto = () => itemHeight * AVERAGE_ASPECT + itemGap;
+        // How many photos it takes to fill a row from side to side.
+        const photosAcross = () => Math.ceil((viewportWidth + itemGap) / widthPerPhoto()) + 1;
+        // How many a row holds together with those waiting beside the screen.
+        const photosPerRow = () => Math.ceil(
+            (viewportWidth + stream.spareWidth()) / widthPerPhoto()
+        );
 
         const photoKey = (item) => (item && (item.src || item.id)) || '';
 
-        const touchDecoded = (key) => {
-            const index = decodedOrder.indexOf(key);
-            if (index >= 0) decodedOrder.splice(index, 1);
-            decodedOrder.push(key);
+        const aspectFor = (item) => ASPECT_BY_NUMBER.get(item?.number) || AVERAGE_ASPECT;
+
+        const isLoaded = (number) => loader.has(number);
+
+        // False once a photo has left the rows.
+        const slotIsLive = (slot) => !!(slot && slot.strip && rows[slot.row]);
+
+        const slotHasLoadedPhoto = (slot) => !!slot?.spec?.img?.naturalWidth;
+
+        // Photos that are open somewhere on the page stay out of the rows.
+        const openPhotos = () => {
+            const open = new Set();
+            const add = ({ spec }) => {
+                if (spec) open.add(spec.number);
+            };
+            if (viewer) {
+                add(viewer);
+                viewer.departures.forEach(add);
+            }
+            galleryBands.forEach(add);
+            closingBands.forEach(add);
+            return open;
         };
 
-        const readyPoolMin = () =>
-            window.innerWidth <= MOBILE_BREAKPOINT_PX ? READY_POOL_MIN_MOBILE : READY_POOL_MIN_DESKTOP;
+        // A row with an open photo stays, so the photo can go home to it.
+        const rowIsNeeded = (index) => (
+            (!!viewer && (
+                viewer.homeRow === index
+                || viewer.departures.some((departure) => departure.homeRow === index)
+            ))
+            || galleryBands.some((band) => band.row === index)
+            || closingBands.some((band) => band.row === index)
+        );
 
-        const trimDecodedCache = () => {
-            const live = occupiedKeys();
-            const floor = live.size + readyPoolMin();
-            const limit = Math.max(DECODED_CACHE_LIMIT, floor);
-            while (decodedSpecs.size > limit) {
-                const victim = decodedOrder.find((key) => {
-                    if (live.has(key)) return false;
-                    const spec = decodedSpecs.get(key);
-                    if (spec?.img && spec.img.parentNode) return false;
-                    return true;
-                });
-                if (!victim) break;
-                const spec = decodedSpecs.get(victim);
-                if (spec?.objectUrl) URL.revokeObjectURL(spec.objectUrl);
-                decodedSpecs.delete(victim);
-                const orderIndex = decodedOrder.indexOf(victim);
-                if (orderIndex >= 0) decodedOrder.splice(orderIndex, 1);
-            }
+        // The row waiting furthest from the screen gives up its photos.
+        const giveUpRow = (except) => {
+            let furthest = null;
+            let most = 1;
+            stream.indexes().forEach((index) => {
+                if (index === except || rowIsNeeded(index)) return;
+                const away = Math.max(shownFrom - index, index - shownTo);
+                if (away <= most) return;
+                furthest = index;
+                most = away;
+            });
+            if (furthest === null) return false;
+            stream.close(furthest);
+            return true;
         };
 
-        const decodeSmall = (item) => {
-            if (!item) return Promise.resolve(null);
-            const key = photoKey(item);
-            if (!key) return Promise.resolve(null);
-            if (decodedSpecs.has(key)) {
-                touchDecoded(key);
-                return Promise.resolve(decodedSpecs.get(key));
-            }
-            if (!decodePromises.has(key)) {
-                smallsInFlight += 1;
-                decodePromises.set(
-                    key,
-                    loadDecodedImage(item.src, { priority: 'low' })
-                        .then((loaded) => {
-                            const spec = {
-                                ...item,
-                                aspectRatio: loaded.aspectRatio || 1,
-                                img: loaded.img,
-                                objectUrl: loaded.objectUrl,
-                            };
-                            decodedSpecs.set(key, spec);
-                            touchDecoded(key);
-                            trimDecodedCache();
-                            return spec;
-                        })
-                        .catch(() => {
-                            decodePromises.delete(key);
-                            return null;
-                        })
-                        .finally(() => {
-                            smallsInFlight = Math.max(0, smallsInFlight - 1);
-                        })
-                );
-            }
-            return decodePromises.get(key);
+        // A huge screen can have room for more photos than there are. Then one
+        // that is far enough away hangs a second time.
+        const secondCopy = (row) => {
+            const far = pool.filter((slot) => Math.abs(slot.row - row) >= COPY_ROWS_APART);
+            if (!far.length) return null;
+            const { spec } = far[Math.floor(Math.random() * far.length)];
+            return { ...spec, img: spec.img.cloneNode(), copy: true };
         };
 
-        const photosPerRow = () => computePerRow();
+        const takePhoto = (row, urgent, taken) => {
+            const open = openPhotos();
+            const near = stream.neighbors(row);
+            const isReady = (number) => loader.has(number) && !open.has(number);
+            const wish = {
+                row: [...taken.map((photo) => photo.number).reverse(), ...near.row],
+                beside: near.beside,
+                anything: urgent,
+            };
+            let number = deck.take(row, isReady, wish);
+            while (number === null && urgent && !hasSection(row) && giveUpRow(row)) {
+                number = deck.take(row, isReady, wish);
+            }
+            if (number !== null) return loader.get(number);
+            return urgent && !loader.busy() ? secondCopy(row) : null;
+        };
 
-        const tileKeys = (exceptSlot) => {
-            const keys = new Set();
+        const returnPhoto = (photo, seen) => {
+            if (!photo.copy) deck.putBack(photo.number, seen);
+        };
+
+        // The next visit goes on where this one ends.
+        const rememberPhotos = () => {
+            const unseen = [];
+            const seen = [];
             pool.forEach((slot) => {
-                if (slot === exceptSlot || slot.search || !slot.spec) return;
-                keys.add(photoKey(slot.spec));
+                if (!slot.spec.copy) (slot.seen ? seen : unseen).push(slot.spec.number);
             });
-            if (viewer?.shownKey) keys.add(viewer.shownKey);
-            if (viewer?.departures) {
-                viewer.departures.forEach((dep) => {
-                    if (dep.shownKey) keys.add(dep.shownKey);
-                });
-            }
-            return keys;
+            deck.remember(unseen, seen);
         };
 
-        const occupiedKeys = (exceptSlot) => {
-            const keys = tileKeys(exceptSlot);
-            reserved.forEach((key) => keys.add(key));
-            return keys;
-        };
+        // An opened photo gets the connection first.
+        const bigPhotoLoads = () => (
+            galleryBands.some((band) => band.largeLoading)
+            || (!!viewer && viewer.phase !== 'closing' && !viewer.largeReady)
+        );
 
-        const bagAvailableCount = () => {
-            const occupied = occupiedKeys();
-            let count = 0;
-            STREAM_LIBRARY.forEach((item) => {
-                const key = photoKey(item);
-                if (key && !occupied.has(key)) count += 1;
-            });
-            return count;
-        };
-
-        const logSearchBag = (when) => {
-            if (process.env.NODE_ENV === 'production') return;
-            const available = bagAvailableCount();
-            console.info('[search-bag]', {
-                when,
-                available,
-                reserved: reserved.size,
-                bag: bag.length,
-                pool: pool.length,
-            });
-            return available;
-        };
-
-        const refillBag = () => {
-            const occupied = occupiedKeys();
-            const recent = [];
-            const seen = new Set();
-            for (let i = shownKeys.length - 1; i >= 0 && recent.length < STREAM_LIBRARY.length; i -= 1) {
-                const key = shownKeys[i];
-                if (!key || seen.has(key) || occupied.has(key)) continue;
-                seen.add(key);
-                recent.push(key);
-            }
-            recent.reverse();
-            const recentSet = new Set(recent);
-            const rest = STREAM_LIBRARY.filter((item) => {
-                const key = photoKey(item);
-                return key && !occupied.has(key) && !recentSet.has(key);
-            });
-            const lateCount = Math.min(
-                recent.length,
-                Math.max(8, Math.ceil(STREAM_LIBRARY.length * 0.25))
-            );
-            const late = recent.slice(-lateCount).map((key) => libraryByKey.get(key)).filter(Boolean);
-            const earlier = recent.slice(0, recent.length - lateCount).map((key) => libraryByKey.get(key)).filter(Boolean);
-            bag = [...shuffle([...rest, ...earlier]), ...late];
-        };
-
-        const dealRaw = (exceptSlot) => {
-            const occupied = occupiedKeys(exceptSlot);
-            if (exceptSlot?.spec) occupied.add(photoKey(exceptSlot.spec));
-            for (let pass = 0; pass < 2; pass += 1) {
-                if (!bag.length) refillBag();
-                while (bag.length) {
-                    const item = bag.shift();
-                    const key = photoKey(item);
-                    if (!key || occupied.has(key)) continue;
-                    reserved.add(key);
-                    return item;
-                }
-            }
-            return null;
-        };
-
-        const imgOwnedByOtherSlot = (img, exceptSlot) => {
-            const holder = img && img.parentNode;
-            if (!holder) return false;
-            for (let i = 0; i < pool.length; i += 1) {
-                if (pool[i].el === holder && pool[i] !== exceptSlot) return true;
-            }
-            return false;
-        };
-
-        const specIsReady = (spec, exceptSlot) =>
-            !!(spec?.img && spec.img.naturalWidth && !imgOwnedByOtherSlot(spec.img, exceptSlot));
-
-        const slotHasLoadedPhoto = (slot) => {
-            if (slot?.search) {
-                const img = slot.spec?.img || slot.el?.querySelector('img');
-                return !!(img && img.naturalWidth);
-            }
-            const shown = slot.el?.querySelector('img');
-            if (shown && shown.naturalWidth) return true;
-            if (!slot?.spec?.img || !slot.spec.img.naturalWidth) return false;
-            return slot.spec.img.parentNode === slot.el;
-        };
-
-        const aspectFor = (item) => {
-            const key = photoKey(item);
-            const decoded = key ? decodedSpecs.get(key) : null;
-            if (decoded?.aspectRatio) return decoded.aspectRatio;
-            if (item?.number != null && ASPECT_BY_NUMBER.has(item.number)) {
-                return ASPECT_BY_NUMBER.get(item.number);
-            }
-            return avgAspect();
-        };
-
-        const specForAssign = (item, exceptSlot) => {
-            const key = photoKey(item);
-            if (!key) return null;
-            if (tileKeys(exceptSlot).has(key)) return null;
-            const decoded = decodedSpecs.get(key);
-            if (decoded?.img && imgOwnedByOtherSlot(decoded.img, exceptSlot)) return null;
-            if (decoded?.img) return decoded;
-            return {
-                ...item,
-                aspectRatio: decoded?.aspectRatio || aspectFor(item),
-                img: null,
-            };
-        };
-
-        const dealUniqueSpec = (exceptSlot) => {
-            for (let n = 0; n < STREAM_LIBRARY.length; n += 1) {
-                const raw = dealRaw(exceptSlot);
-                if (!raw) return null;
-                const spec = specForAssign(raw, exceptSlot);
-                if (spec) return spec;
-                releaseReserved(raw);
-            }
-            return null;
-        };
-
-        // Only a decoded photo that is not already on screen. Walking the
-        // library in file order handed rows 13, 14, 15… and duplicated
-        // photos that were still reserved for another row.
-        const dealCoverSpec = (exceptSlot) => takeReadySpec(exceptSlot);
-
-        const attachDecoded = (slot, loaded) => {
-            if (!slot || cancelled || !loaded) return;
-            if (photoKey(slot.spec) !== photoKey(loaded)) return;
-            if (!loaded.img || imgOwnedByOtherSlot(loaded.img, slot)) return;
-            const prevWidth = slot.width;
-            applyVisuals(slot, loaded);
-            if (
-                Math.abs(slot.width - prevWidth) > 0.5
-                && !rowLayoutQuiet(slot.row)
-            ) {
-                packRow(slot.row);
-                fillRowLeft(slot.row);
-                if (!introEntering.has(slot.row)) fillRowRight(slot.row);
-            }
-            paint(slot);
-        };
-
-        const decodeOntoSlot = (slot, item) => {
-            if (!slot || !item) return;
-            decodeSmall(item).then((loaded) => attachDecoded(slot, loaded));
-        };
-
-        const takeReadySpec = (exceptSlot) => {
-            const occupied = occupiedKeys(exceptSlot);
-            if (exceptSlot?.spec) occupied.add(photoKey(exceptSlot.spec));
-            const pick = () => {
-                for (let i = 0; i < bag.length; i += 1) {
-                    const item = bag[i];
-                    const key = photoKey(item);
-                    if (!key || occupied.has(key)) continue;
-                    const spec = decodedSpecs.get(key);
-                    if (!specIsReady(spec, exceptSlot)) continue;
-                    bag.splice(i, 1);
-                    reserved.add(key);
-                    touchDecoded(key);
-                    return spec;
-                }
-                return null;
-            };
-            if (!bag.length) refillBag();
-            const first = pick();
-            if (first) return first;
-            // Photos that already left the screen were pulled out of the bag
-            // when they were dealt. Put them back before giving up, or a fast
-            // scroll waits on files that are not decoded yet and the row stays blank.
-            refillBag();
-            return pick();
-        };
-
-        const readyPoolCount = () => {
-            // Asked many times a second, so the tiles are looked up, not searched.
-            const occupied = occupiedKeys();
-            const tiles = new Set(pool.map((slot) => slot.el));
-            let count = 0;
-            decodedSpecs.forEach((spec, key) => {
-                if (occupied.has(key) || !spec?.img || tiles.has(spec.img.parentNode)) return;
-                if (spec.img.naturalWidth) count += 1;
-            });
-            return count;
-        };
-
-        const peekUpcoming = (count) => {
-            const occupied = occupiedKeys(null);
-            const upcoming = [];
-            for (let i = 0; i < bag.length && upcoming.length < count; i += 1) {
-                const item = bag[i];
-                const key = photoKey(item);
-                if (!key || occupied.has(key)) continue;
-                occupied.add(key);
-                upcoming.push(item);
-            }
-            return upcoming;
-        };
-
-        const markShown = (spec) => {
-            const key = photoKey(spec);
-            if (!key) return;
-            shownKeys.push(key);
-            if (shownKeys.length > STREAM_LIBRARY.length * 3) {
-                shownKeys.splice(0, shownKeys.length - STREAM_LIBRARY.length);
-            }
-        };
-
-        const releaseReserved = (spec) => {
-            const key = photoKey(spec);
-            if (key) reserved.delete(key);
-        };
-
-        const applyVisuals = (slot, spec) => {
-            const prev = photoKey(slot.spec);
-            const next = photoKey(spec);
-            if (next && next !== prev) {
-                markShown(spec);
-                noteShown(spec);
-            }
-            slot.spec = spec;
-            slot.aspectRatio = spec.aspectRatio || 1;
-            slot.width = itemHeight * slot.aspectRatio;
-            slot.el.style.width = `${slot.width}px`;
-            slot.el.style.height = `${itemHeight}px`;
-            slot.el.style.backgroundImage = 'none';
-            slot.el.style.backgroundColor = spec.src ? 'transparent' : spec.color;
-            if (spec.img && !imgOwnedByOtherSlot(spec.img, slot)) {
-                if (spec.img.parentNode !== slot.el) slot.el.replaceChildren(spec.img);
-            } else if (spec.img) {
-                const src = spec.img.currentSrc || spec.img.src;
-                let img = slot.el.querySelector('img');
-                if (!img || (img.currentSrc || img.src) !== src) {
-                    img = new Image();
-                    img.alt = '';
-                    img.draggable = false;
-                    img.decoding = 'sync';
-                    img.src = src;
-                    slot.el.replaceChildren(img);
-                }
-            } else if (!slot.el.querySelector('img')) {
-                slot.el.replaceChildren();
-            }
-            if (slot.labelEl && slot.labelEl.parentNode !== slot.el) {
-                slot.el.appendChild(slot.labelEl);
-            }
-        };
-
-        const speedFor = (slotId) => {
-            if (!SPEED_VARIATION) return baseSpeed;
-            const jitter = (hash01(slotId + 17) - 0.5) * 2 * SPEED_VARIATION;
-            return baseSpeed * (1 + jitter);
-        };
-
-        const applyDepth = (slot) => {
-            if (!DEPTH_EFFECT_ENABLED || !SPEED_VARIATION) {
-                slot.el.style.opacity = '1';
-                slot.el.style.zIndex = '1';
-                slot.scale = 1;
-                return;
-            }
-            const t = Math.max(0, Math.min(1, slot.speed / (baseSpeed * (1 + SPEED_VARIATION))));
-            slot.scale = 0.82 + 0.18 * t;
-            slot.el.style.opacity = String(0.55 + 0.45 * t);
-            slot.el.style.zIndex = String(Math.round(1 + t * 10));
-        };
+        const loader = createPhotoLoader({
+            nextPhoto: (isWanted) => {
+                const onPhone = window.innerWidth < MOBILE_BREAKPOINT_PX;
+                const number = deck.first(isWanted, onPhone ? PHONE_LOAD_AHEAD : undefined);
+                return number === null ? null : PHOTO_BY_NUMBER.get(number);
+            },
+            places: () => (bigPhotoLoads() ? LOAD_AT_ONCE_WHILE_OPENING : LOAD_AT_ONCE),
+            onLoad: () => onPhotoLoaded(),
+        });
 
         // The enlarged mobile photo is a separate copy. Its source slot stays
-        // in the row at opacity 0 until the copy lands, or until the slot
-        // recycles onto a different photo.
+        // in the row at opacity 0 until the copy lands, or until it has left the
+        // screen.
         const sourceBandHidden = (slot) => {
             if (slot?.search) return searchBands.some((band) => band.slot === slot);
             if (!slot || !slot.spec) return false;
@@ -1620,470 +1283,32 @@ function Clothing() {
             return galleryBands.some(match) || closingBands.some(match);
         };
 
-        const tileTransform = (slot, x) => {
-            const sway =
-                SWAY_AMOUNT_PX === 0
-                    ? 0
-                    : Math.sin(slot.swayPhase) * SWAY_AMOUNT_PX;
-            const scale = slot.scale || 1;
-            return `translate3d(${x}px, ${sway}px, 0) scale(${scale})`;
-        };
-
-        // A photo that is being opened or closed is placed frame by frame, so
-        // it lines up exactly with the enlarged one.
-        const canGlide = (slot) => (
-            gliding
-            && !slot.frozen
-            && !slot.search
-            && slot.speed > 0
-            && rowDrifts(slot.row)
-            && !slotIsHeld(slot)
-        );
-
-        const endGlide = (slot) => {
-            if (!slot.glide) return;
-            slot.glide.animation.cancel();
-            slot.glide = null;
-            slot.paintedTransform = '';
-            if (slot.labelHold) alignLabel(slot);
-        };
-
-        const keepGliding = (slot) => {
-            const { glide } = slot;
-            const speed = slot.speed * glideScale;
-            if (glide) {
-                const seconds = (lastTime - glide.since) / 1000;
-                const isAt = glide.fromX + glide.speed * seconds;
-                if (
-                    glide.speed === speed
-                    && Math.abs(isAt - slot.x) < GLIDE_SLACK_PX
-                    && seconds < GLIDE_SECONDS - GLIDE_RENEW_SECONDS
-                ) return;
-                glide.animation.cancel();
-            }
-            const from = tileTransform(slot, slot.x);
-            const to = tileTransform(slot, slot.x + speed * GLIDE_SECONDS);
-            slot.el.style.transform = from;
-            const animation = slot.el.animate(
-                [{ transform: from }, { transform: to }],
-                { duration: GLIDE_SECONDS * 1000, easing: 'linear', fill: 'forwards' }
-            );
-            // The same clock as slot.x, so all photos in a row stay in step.
-            animation.startTime = lastTime + timelineShift;
-            slot.glide = { animation, fromX: slot.x, since: lastTime, speed };
-        };
-
+        // A photo in the rows moves with its strip. Only search results are put
+        // in their place one by one.
         const paint = (slot) => {
-            slot.paintedX = slot.x;
-            slot.paintedWriter = positionWriter;
-            if (canGlide(slot)) {
-                keepGliding(slot);
-            } else {
-                endGlide(slot);
-                const transform = tileTransform(slot, slot.x);
+            if (!slot?.el) return;
+            if (slot.search) {
+                const transform = `translate3d(${slot.x}px, 0, 0)`;
                 if (slot.paintedTransform !== transform) {
                     slot.paintedTransform = transform;
                     slot.el.style.transform = transform;
                 }
-            }
-            // Only a live search fade owns opacity. The intro and normal drift
-            // keep the usual paint.
-            if (gallerySearchFading && searchFadeOutStartedAt) return;
-            // An open mobile band hides its source tile. The slot keeps
-            // drifting; paint must not turn it visible again. A recycled
-            // slot (new photo key) is a normal tile and shows.
-            if (!slot.search && !slotHasLoadedPhoto(slot)) {
-                if (slot.paintedOpacity !== 0) {
-                    slot.paintedOpacity = 0;
-                    slot.el.style.opacity = '0';
-                }
+            } else if (gallerySearchFading) {
+                // The search is fading the photos right now.
                 return;
             }
-            if (sourceBandHidden(slot)) {
-                if (slot.paintedOpacity !== 0) {
-                    slot.paintedOpacity = 0;
-                    slot.el.style.opacity = '0';
-                }
-                return;
-            }
-            const heldOpacity = opacityForSlot(slot);
-            if (heldOpacity === null && DEPTH_EFFECT_ENABLED && SPEED_VARIATION) return;
-            const opacity = heldOpacity === null ? 1 : heldOpacity;
+            const held = sourceBandHidden(slot) ? 0 : opacityForSlot(slot);
+            const opacity = held === null ? 1 : held;
             if (slot.paintedOpacity === opacity) return;
             slot.paintedOpacity = opacity;
             slot.el.style.opacity = String(opacity);
         };
 
         const revealSlot = (slot) => {
-            if (!slot) return;
+            if (!slot?.el) return;
             slot.paintedOpacity = 1;
             slot.el.style.opacity = '1';
-            if (slotHasLoadedPhoto(slot)) slot._emptyWarned = false;
-            if (slot.el.classList.contains('is-hovered') && !slotHasLoadedPhoto(slot)) {
-                slot.el.classList.remove('is-hovered');
-                if (hoverSlot === slot) hoverSlot = null;
-            }
             paint(slot);
-        };
-
-        const leftmostInRow = (rowIndex, except) => {
-            let leftmost = null;
-            for (let i = 0; i < pool.length; i += 1) {
-                const slot = pool[i];
-                if (slot.row !== rowIndex || slot === except) continue;
-                if (slot.el && rows[slot.row] && slot.el.parentNode !== rows[slot.row]) continue;
-                if (!leftmost || slot.x < leftmost.x) leftmost = slot;
-            }
-            return leftmost;
-        };
-
-        const slotIsHeld = (slot) => {
-            if (!viewer) return false;
-            if (viewer.slot === slot && !viewer.tileGone) return true;
-            return viewer.departures.some((departure) => departure.slot === slot && !departure.tileGone);
-        };
-
-        const displayedSpec = (slot) => {
-            const image = slot.el && slot.el.querySelector('img');
-            const shown = image && (image.currentSrc || image.src);
-            if (slot.spec && (!shown || urlsMatch(shown, slot.spec.src))) return slot.spec;
-            const libraryItem = STREAM_LIBRARY.find((item) => urlsMatch(shown, item.src));
-            if (!libraryItem) return slot.spec;
-            return decodedSpecs.get(libraryItem.src || libraryItem.id) || { ...libraryItem };
-        };
-
-        const wrapSlot = (slot, spec) => {
-            if (slot === hoverSlot) {
-                slot.el.classList.remove('is-hovered');
-                hoverSlot = null;
-            }
-            if (spec && spec !== slot.spec) {
-                markShown(slot.spec);
-                releaseReserved(slot.spec);
-                applyVisuals(slot, spec);
-                releaseReserved(spec);
-            }
-            const neighbor = leftmostInRow(slot.row, slot);
-            slot.x = neighbor ? neighbor.x - slot.width - itemGap : -notch - slot.width;
-            paint(slot);
-        };
-
-        const recycle = (slot) => {
-            if (slot.frozen) return;
-            const wasOwned = !!(viewer && slotIsHeld(slot));
-            if (viewer) {
-                if (viewer.slot === slot) viewer.tileGone = true;
-                const departing = viewer.departures.find((item) => item.slot === slot);
-                if (departing) departing.tileGone = true;
-            }
-            const spec = dealUniqueSpec(slot);
-            if (spec) {
-                noteDeal(photoKey(spec), false);
-                wrapSlot(slot, spec);
-                if (!slotHasLoadedPhoto(slot)) {
-                    decodeOntoSlot(slot, libraryByKey.get(photoKey(spec)) || spec);
-                }
-            } else {
-                wrapSlot(slot, slot.spec);
-            }
-            if (wasOwned) {
-                slot.paintedOpacity = 1;
-                slot.el.style.opacity = '1';
-                paint(slot);
-            }
-            if (!(viewer && viewer.phase === 'closing')) pumpSmalls();
-        };
-
-        const retireSlot = (slot) => {
-            if (!slot || slot.frozen || slot.search) return;
-            if (slotIsHeld(slot)) return;
-            if (slot === hoverSlot) {
-                slot.el.classList.remove('is-hovered');
-                hoverSlot = null;
-            }
-            if (slot.spec) {
-                markShown(slot.spec);
-                releaseReserved(slot.spec);
-            }
-            if (slot.labelEl && slot.labelEl.parentNode) slot.labelEl.remove();
-            endGlide(slot);
-            if (slot.el && slot.el.parentNode) slot.el.remove();
-            const index = pool.indexOf(slot);
-            if (index >= 0) pool.splice(index, 1);
-            slot.spec = null;
-            slot.frozen = false;
-            slot.paintedTransform = '';
-            spareGallerySlots.push(slot);
-        };
-
-        const spawnLeftTile = (rowIndex, spec) => {
-            const rowEl = rows[rowIndex];
-            if (!rowEl || !spec) return null;
-            const left = leftmostInRow(rowIndex);
-            let slot = spareGallerySlots.pop();
-            if (slot) {
-                slot.row = rowIndex;
-                slot.search = false;
-                slot.frozen = holdMotion;
-                slot.fadeOutBorn = gallerySearchFading || leftFillPaused;
-                rowEl.appendChild(slot.el);
-                applyVisuals(slot, spec);
-                slot.speed = speedFor(slot.id);
-                applyDepth(slot);
-                slot.width = itemHeight * (slot.aspectRatio || 1);
-                slot.x = left
-                    ? left.x - itemGap - slot.width
-                    : -notch - itemGap - slot.width;
-                paint(slot);
-                pool.push(slot);
-                releaseReserved(slot.spec);
-            } else {
-                slot = appendSlotToRow(rowIndex, spec, 'left');
-            }
-            if (!slot) return null;
-            if (gallerySearchFading || leftFillPaused) {
-                slot.fadeOutBorn = true;
-                slot.el.style.transition = 'none';
-                slot.el.style.opacity = '0';
-                slot.paintedOpacity = 0;
-            }
-            if (!slotHasLoadedPhoto(slot)) {
-                decodeOntoSlot(slot, libraryByKey.get(photoKey(spec)) || spec);
-            }
-            return slot;
-        };
-
-        // A tile fully off the right can move to the left only when some other
-        // tile still reaches the screen's right edge. Otherwise it stays put
-        // so the row does not open a hole there.
-        const rowCoversRightWithout = (slot) => {
-            for (let i = 0; i < pool.length; i += 1) {
-                const other = pool[i];
-                if (other === slot || other.row !== slot.row) continue;
-                if (other.el && rows[other.row] && other.el.parentNode !== rows[other.row]) continue;
-                if (other.x + other.width >= viewportWidth - 0.5) return true;
-            }
-            return false;
-        };
-
-        const furthestExitedTile = (rowIndex) => {
-            let found = null;
-            for (let i = 0; i < pool.length; i += 1) {
-                const slot = pool[i];
-                if (slot.row !== rowIndex || slot.frozen || slot.search || slotIsHeld(slot)) continue;
-                if (slot.x < viewportWidth) continue;
-                if (slot.el && rows[slot.row] && slot.el.parentNode !== rows[slot.row]) continue;
-                if (!rowCoversRightWithout(slot)) continue;
-                if (!found || slot.x > found.x) found = slot;
-            }
-            return found;
-        };
-
-        const moveSlotToLeft = (slot, spec) => {
-            if (gallerySearchFading || leftFillPaused) slot.fadeOutBorn = true;
-            if (slot === hoverSlot) {
-                slot.el.classList.remove('is-hovered');
-                hoverSlot = null;
-            }
-            if (spec && spec !== slot.spec) {
-                markShown(slot.spec);
-                releaseReserved(slot.spec);
-                applyVisuals(slot, spec);
-                releaseReserved(spec);
-            }
-            const neighbor = leftmostInRow(slot.row, slot);
-            slot.width = itemHeight * (slot.aspectRatio || 1);
-            slot.x = neighbor
-                ? neighbor.x - itemGap - slot.width
-                : -notch - itemGap - slot.width;
-            paint(slot);
-            if (slot.fadeOutBorn) {
-                slot.el.style.transition = 'none';
-                slot.el.style.opacity = '0';
-                slot.paintedOpacity = 0;
-            }
-            if (!slotHasLoadedPhoto(slot)) {
-                decodeOntoSlot(slot, libraryByKey.get(photoKey(slot.spec)) || slot.spec);
-            }
-            return slot;
-        };
-
-        // Waiting, loading, or still sliding in. Edge-fill here would drop
-        // photos onto the screen before the intro moves them in.
-        const introBlocksFill = (rowIndex) =>
-            introPlan.has(rowIndex)
-            || introEntering.has(rowIndex)
-            || rowPending.has(rowIndex);
-
-        const reclaimOffscreenSpec = () => {
-            const { first, last } = visibleBounds();
-            const candidates = [];
-            for (let index = 0; index < rows.length; index += 1) {
-                if (!rows[index] || (index >= first && index <= last)) continue;
-                candidates.push(index);
-            }
-            candidates.sort((a, b) => {
-                const da = a < first ? first - a : a - last;
-                const db = b < first ? first - b : b - last;
-                return db - da;
-            });
-            const victimRow = candidates[0];
-            if (victimRow == null) return null;
-            let slot = null;
-            pool.forEach((entry) => {
-                if (entry.row !== victimRow || !slotIsLive(entry) || slotIsHeld(entry) || entry.frozen) return;
-                if (!slot || entry.x > slot.x) slot = entry;
-            });
-            if (!slot) return null;
-            retireSlot(slot);
-            if (rows[victimRow] && (rowNeedsCoverage(victimRow, 'filled') || !pool.some((entry) => entry.row === victimRow && slotIsLive(entry)))) {
-                rows[victimRow].style.visibility = 'hidden';
-            }
-            return takeReadySpec();
-        };
-
-        const dealEdgeSpec = () => dealCoverSpec() || reclaimOffscreenSpec();
-
-        const packChain = (rowIndex) => {
-            const mine = pool
-                .filter((slot) => slot.row === rowIndex && slotIsLive(slot))
-                .sort((a, b) => a.x - b.x);
-            let moved = false;
-            for (let i = 1; i < mine.length; i += 1) {
-                const expected = mine[i - 1].x + mine[i - 1].width + itemGap;
-                if (mine[i].x <= expected + 1) continue;
-                const delta = expected - mine[i].x;
-                for (let j = i; j < mine.length; j += 1) mine[j].x += delta;
-                moved = true;
-            }
-            if (moved) mine.forEach((slot) => paint(slot));
-        };
-
-        const fillRowLeft = (rowIndex) => {
-            if (leftFillPaused || gallerySearchFading) return;
-            if (rowIndex == null || !rows[rowIndex] || introBlocksFill(rowIndex)) return;
-            packChain(rowIndex);
-            for (let n = 0; n < 40; n += 1) {
-                const left = leftmostInRow(rowIndex);
-                if (left && left.x <= -notch - itemGap) return;
-                const reuse = furthestExitedTile(rowIndex);
-                if (reuse) {
-                    const spec = dealCoverSpec(reuse) || reuse.spec;
-                    if (!moveSlotToLeft(reuse, spec)) return;
-                    continue;
-                }
-                const spec = dealEdgeSpec();
-                if (!spec) return;
-                if (!spawnLeftTile(rowIndex, spec)) {
-                    releaseReserved(spec);
-                    return;
-                }
-            }
-        };
-
-        const fillRowRight = (rowIndex) => {
-            if (leftFillPaused || gallerySearchFading) return;
-            if (rowIndex == null || !rows[rowIndex] || introBlocksFill(rowIndex)) return;
-            for (let n = 0; n < 40; n += 1) {
-                let right = null;
-                pool.forEach((slot) => {
-                    if (slot.row !== rowIndex || !slotIsLive(slot)) return;
-                    if (!right || slot.x + slot.width > right.x + right.width) right = slot;
-                });
-                if (!right || right.x + right.width >= viewportWidth) return;
-                const spec = dealEdgeSpec();
-                if (!spec) return;
-                const slot = appendSlotToRow(rowIndex, spec, 'right');
-                if (!slot) {
-                    releaseReserved(spec);
-                    return;
-                }
-                if (gallerySearchFading || leftFillPaused) {
-                    slot.fadeOutBorn = true;
-                    slot.el.style.transition = 'none';
-                    slot.el.style.opacity = '0';
-                    slot.paintedOpacity = 0;
-                }
-                if (!slotHasLoadedPhoto(slot)) {
-                    decodeOntoSlot(slot, libraryByKey.get(photoKey(spec)) || spec);
-                }
-            }
-        };
-
-        const retireExitedTiles = () => {
-            for (let i = pool.length - 1; i >= 0; i -= 1) {
-                const slot = pool[i];
-                if (!slot || slot.frozen || slot.search || slotIsHeld(slot)) continue;
-                if (slot.x < viewportWidth) continue;
-                if (!rowCoversRightWithout(slot)) continue;
-                retireSlot(slot);
-            }
-        };
-
-        const coverLiveRows = ({ first, last } = visibleBounds()) => {
-            const from = Math.max(0, first - 1);
-            const to = last + 1;
-            for (let index = from; index <= to; index += 1) {
-                if (!rows[index]) continue;
-                fillRowLeft(index);
-                if (!introEntering.has(index)) fillRowRight(index);
-                revealIfCovered(index);
-            }
-        };
-
-        const revealIfCovered = (index) => {
-            const rowEl = rows[index];
-            if (!rowEl || rowPending.has(index) || introEntering.has(index)) return;
-            if (rowEl.style.visibility !== 'hidden') return;
-            if (rowNeedsCoverage(index, 'filled')) return;
-            const mine = pool.filter((slot) => slot.row === index && slotIsLive(slot));
-            if (!mine.length || mine.some((slot) => !slotHasLoadedPhoto(slot))) return;
-            rowEl.style.visibility = '';
-        };
-
-        const ensureReadyBeforeVisible = (slot) => {
-            if (slotHasLoadedPhoto(slot) || slot.frozen) return;
-            const right = slot.x + slot.width;
-            if (right > 0 || right < -180) return;
-            const ready = takeReadySpec(slot);
-            if (!ready) return;
-            const prevWidth = slot.width;
-            releaseReserved(slot.spec);
-            applyVisuals(slot, ready);
-            releaseReserved(ready);
-            if (
-                Math.abs(slot.width - prevWidth) > 0.5
-                && !rowLayoutQuiet(slot.row)
-            ) {
-                packRow(slot.row);
-                fillRowLeft(slot.row);
-                if (!introEntering.has(slot.row)) fillRowRight(slot.row);
-            }
-            paint(slot);
-        };
-
-        const warnOnScreenDuplicates = () => {
-            if (!photoStats) return;
-            const counts = new Map();
-            pool.forEach((slot) => {
-                if (!slot.spec || slot.x >= viewportWidth) return;
-                const key = photoKey(slot.spec);
-                if (!key) return;
-                counts.set(key, (counts.get(key) || 0) + 1);
-            });
-            let extras = 0;
-            counts.forEach((count, key) => {
-                if (count < 2) {
-                    if (photoStats.dupWarned) photoStats.dupWarned.delete(key);
-                    return;
-                }
-                extras += count - 1;
-                if (!photoStats.dupWarned) photoStats.dupWarned = new Set();
-                if (photoStats.dupWarned.has(key)) return;
-                photoStats.dupWarned.add(key);
-                console.warn('[photos] duplicate on screen:', photoNumberInPath(key), 'x' + count);
-            });
-            photoStats.duplicates = extras;
         };
 
         const getCachedLarge = (spec) => {
@@ -2176,12 +1401,10 @@ function Clothing() {
 
         const scheduleLarge = (spec, reason) => {
             if (!spec?.srcFull || cancelled) return;
-            if (reason === 'hover' && (smallsInFlight > 0 || collectDecodeQueue().length)) return;
+            // Where the mouse only rests, the rows get their photos first.
+            if (reason === 'hover' && loader.busy()) return;
             abortOtherLarges(spec.srcFull);
-            loadLarge(spec, {
-                priority: reason === 'open' ? 'high' : 'low',
-                reason,
-            });
+            loadLarge(spec, { priority: reason === 'hover' ? 'low' : 'high', reason });
         };
 
         const lookaheadRows = () => {
@@ -2190,142 +1413,8 @@ function Clothing() {
             return Math.max(1, Math.ceil(viewHeight() / Math.max(1, stridePx()))) * screens;
         };
 
-        const collectDecodeQueue = () => {
-            const pending = [];
-            // Every photo is loaded, so nothing is left to ask for.
-            if (decodedSpecs.size >= STREAM_LIBRARY.length) return pending;
-            const seen = new Set();
-            const add = (item) => {
-                const key = photoKey(item);
-                if (!key || seen.has(key) || decodedSpecs.has(key) || decodePromises.has(key)) {
-                    return;
-                }
-                seen.add(key);
-                pending.push(item);
-            };
-            const { first, last } = visibleBounds();
-            const span = lookaheadRows();
-            let screenOpen = false;
-            for (let index = first; index <= last; index += 1) {
-                if (!rowIsCovered(index)) {
-                    screenOpen = true;
-                    break;
-                }
-            }
-            const rowOrder = [];
-            for (let index = first; index <= last; index += 1) rowOrder.push(index);
-            if (screenOpen) {
-                rowOrder.forEach((index) => {
-                    (rowAssignments.get(index) || []).forEach(add);
-                    pool.forEach((slot) => {
-                        if (slot.row !== index || slot.search || !slot.spec) return;
-                        if (slotHasLoadedPhoto(slot)) return;
-                        add(slot.spec);
-                    });
-                });
-                peekUpcoming(photosPerRow() * Math.max(1, last - first + 1)).forEach(add);
-                return pending;
-            }
-            if (scrollDir >= 0) {
-                for (let step = 1; step <= span; step += 1) rowOrder.push(last + step);
-                for (let step = 1; step <= 2; step += 1) {
-                    if (first - step >= 0) rowOrder.push(first - step);
-                }
-            } else {
-                for (let step = 1; step <= span; step += 1) {
-                    if (first - step >= 0) rowOrder.push(first - step);
-                }
-                for (let step = 1; step <= 2; step += 1) rowOrder.push(last + step);
-            }
-            rowOrder.forEach((index) => {
-                (rowAssignments.get(index) || []).forEach(add);
-                pool.forEach((slot) => {
-                    if (slot.row !== index || slot.search || !slot.spec) return;
-                    if (slotHasLoadedPhoto(slot)) return;
-                    add(slot.spec);
-                });
-            });
-            peekUpcoming(photosPerRow() * span + readyPoolMin()).forEach(add);
-            if (window.innerWidth > MOBILE_BREAKPOINT_PX) {
-                STREAM_LIBRARY.forEach(add);
-            }
-            return pending;
-        };
-
-        let smallPump = null;
-        let pumpAgain = false;
-        const pumpSmalls = () => {
-            if (smallPump) {
-                pumpAgain = true;
-                return;
-            }
-            // An opened photo gets the connection first. The gallery only keeps a
-            // trickle going when it is about to run out of photos to show.
-            const opening = galleryBands.some((band) => band.largeLoading);
-            if (opening && readyPoolCount() >= photosPerRow() * 2) return;
-            const pending = collectDecodeQueue().slice(0, opening ? 2 : DECODE_CONCURRENCY);
-            if (!pending.length) {
-                if (smallsInFlight === 0 && readyPoolCount() >= readyPoolMin()) prefetchUpcomingLarge();
-                return;
-            }
-            smallPump = mapWithConcurrency(pending, DECODE_CONCURRENCY, decodeSmall).finally(() => {
-                smallPump = null;
-                if (cancelled) return;
-                if (!searchActive) {
-                    const { first, last } = visibleBounds();
-                    for (let index = first; index <= last; index += 1) {
-                        if (introPlan.has(index) || introEntering.has(index) || rowPending.has(index)) continue;
-                        ensureRow(index);
-                    }
-                }
-                if (pumpAgain || collectDecodeQueue().length || readyPoolCount() < readyPoolMin()) {
-                    pumpAgain = false;
-                    window.setTimeout(() => {
-                        if (!cancelled) pumpSmalls();
-                    }, 0);
-                } else if (smallsInFlight === 0) prefetchUpcomingLarge();
-            });
-        };
-
-        const prefetchUpcomingLarge = () => {
-            if (viewer) return Promise.resolve();
-            if (smallsInFlight > 0 || collectDecodeQueue().length || readyPoolCount() < readyPoolMin()) {
-                return Promise.resolve();
-            }
-            if (largeInflight.size > 0 || largeDecoded.size >= LARGE_CACHE_LIMIT) {
-                return Promise.resolve();
-            }
-            const next = peekUpcoming(1).find(
-                (item) => item.srcFull && !largeDecoded.has(item.srcFull) && !largeInflight.has(item.srcFull)
-            );
-            if (!next) return Promise.resolve();
-            return loadLarge(next, { priority: 'low', reason: 'prefetch' });
-        };
-
-        const scheduleUpcoming = () => {
-            pumpSmalls();
-        };
-
         const rectsOverlap = (a, b) =>
             a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-
-        const closeButtonBox = (layout) => {
-            const border = layout.border || 0;
-            const right = layout.endLeft + layout.inner.width + border;
-            const top = layout.endTop - border;
-            let closeX = right + CLOSE_BUTTON_GAP_PX;
-            let closeY = top;
-            if (closeX + CLOSE_BUTTON_PX > window.innerWidth - 8) {
-                closeX = Math.max(8, right - CLOSE_BUTTON_PX);
-                closeY = Math.max(8, top - CLOSE_BUTTON_PX - 4);
-            }
-            return {
-                left: closeX,
-                top: closeY,
-                right: closeX + CLOSE_BUTTON_PX,
-                bottom: closeY + CLOSE_BUTTON_PX,
-            };
-        };
 
         const obstructionBoxes = (layout) => {
             const border = layout.border || 0;
@@ -2336,7 +1425,6 @@ function Clothing() {
                     right: layout.endLeft + layout.inner.width + border,
                     bottom: layout.endTop + layout.inner.height + border,
                 },
-                closeButtonBox(layout),
             ];
             if (layout.panel) {
                 boxes.push({
@@ -2368,12 +1456,20 @@ function Clothing() {
             cacheStreamOrigin();
             const boxes = obstructionBoxes(layout);
             const viewH = viewHeight();
-            activeRows().forEach((row, index) => {
-                if (!row) return;
+            const check = (index) => {
                 const box = rowFadeBox(index);
                 if (box.bottom <= 0 || box.top >= viewH) return;
                 if (boxes.some((other) => rectsOverlap(box, other))) hidden.add(index);
-            });
+            };
+            if (searchActive) {
+                searchRows.forEach((row, index) => {
+                    if (row) check(index);
+                });
+                return hidden;
+            }
+            // Goes by the places of the rows: some may still have to come in.
+            const { first, last } = visibleBounds();
+            for (let index = Math.max(0, first - 1); index <= last + 1; index += 1) check(index);
             return hidden;
         };
 
@@ -2541,11 +1637,10 @@ function Clothing() {
             const hasDesc = photoHasDescription(spec);
             const edge = 12;
             const top = Math.max(edge, chromeBottomPx() + 8);
-            const closeRoom = CLOSE_BUTTON_GAP_PX + CLOSE_BUTTON_PX + 8;
             const textRoom = hasDesc ? edge + panelWidthPx() + GALLERY_PANEL_GAP_PX : 0;
             // Without a description the photo stays centered, and the title
             // needs its own column to the left of it.
-            const sideRoom = hasDesc ? textRoom + closeRoom : (120 + GALLERY_PANEL_GAP_PX + 8) * 2;
+            const sideRoom = hasDesc ? textRoom + edge : (120 + GALLERY_PANEL_GAP_PX + 8) * 2;
             const { border, inner } = fitFramed(
                 viewerAspect(spec, slot),
                 hasDesc,
@@ -2554,7 +1649,7 @@ function Clothing() {
             );
             const totalW = inner.width + border * 2;
             const totalH = inner.height + border * 2;
-            const spare = window.innerWidth - textRoom - closeRoom - totalW;
+            const spare = window.innerWidth - textRoom - edge - totalW;
             const groupLeft = edge + Math.max(0, spare) / 2;
             const frameLeft = hasDesc
                 ? groupLeft + panelWidthPx() + GALLERY_PANEL_GAP_PX
@@ -2774,34 +1869,21 @@ function Clothing() {
             };
         };
 
-        const liveThumb = (slot) => {
-            const scale = slot.scale || 1;
-            const width = slot.width * scale;
-            const height = itemHeight * scale;
-            return {
-                left: viewOriginX + slot.x + (slot.width - width) / 2,
-                top: rowTopInView(slot.row) + (itemHeight - height) / 2,
-                width,
-                height,
-            };
-        };
+        const liveThumb = (slot) => ({
+            left: viewOriginX + slot.x,
+            top: rowTopInView(slot.row),
+            width: slot.width,
+            height: itemHeight,
+        });
 
         const liveClosePose = (slot, layout) => poseFromThumb(liveThumb(slot), layout);
 
         const prepareHomeTile = (slot) => {
             if (!slot?.el) return;
             const img = slot.spec && slot.spec.img;
-            if (img && img.parentNode !== slot.el && !imgOwnedByOtherSlot(img, slot)) {
-                slot.el.appendChild(img);
-                if (slot.labelEl && slot.labelEl.parentNode !== slot.el) {
-                    slot.el.appendChild(slot.labelEl);
-                }
-            }
-            if (img && typeof img.decode === 'function') {
-                img.decode().catch(() => undefined);
-            }
-            slot.el.style.willChange = 'transform';
-            slot.el.style.backgroundColor = 'transparent';
+            if (img && typeof img.decode === 'function') img.decode().catch(() => undefined);
+            // It will be shown while its row is moving.
+            slot.el.style.willChange = 'opacity';
             paint(slot);
         };
 
@@ -2809,9 +1891,7 @@ function Clothing() {
             !!thumb && thumb.left < window.innerWidth && thumb.left + thumb.width > 0;
 
         const homeTileStillThere = (slot, key, tileGone) => {
-            if (tileGone || !slot || !key) return false;
-            const homeRows = slot.search ? searchRows : rows;
-            if (!slot.el || !homeRows[slot.row] || slot.el.parentNode !== homeRows[slot.row]) return false;
+            if (tileGone || !key || !slotIsLive(slot)) return false;
             if (photoKey(slot.spec) !== key) return false;
             return thumbOnScreen(liveThumb(slot));
         };
@@ -2894,7 +1974,8 @@ function Clothing() {
             root.style.willChange = 'transform, opacity';
             root.style.opacity = '1';
             root.hidden = false;
-            small.src = spec?.objectUrl || (spec?.src ? encodeURI(spec.src) : '');
+            const shown = spec?.img && (spec.img.currentSrc || spec.img.src);
+            small.src = shown || (spec?.src ? encodeURI(spec.src) : '');
             const cached = getCachedLarge(spec);
             if (cached) {
                 small.style.visibility = 'hidden';
@@ -2952,21 +2033,24 @@ function Clothing() {
             }
         };
 
+        // Beside the photo where there is room, else under it at the right end.
+        const cartFitsBeside = (layout) => (
+            layout.endLeft - (layout.border || 0) - CART_GAP_PX - CART_MARK_PX >= 8
+        );
+
         const placeOverlay = (pose, layout) => {
             viewer.pose = pose;
             placeNode(activeFlyer, pose);
             setFlyerFrame(activeFlyer, viewer.frameOpacity);
             if (viewer.phase === 'closing' || viewer.closeDone) return;
             const extra = (layout.border || 0) * pose.scale * (viewer.frameOpacity || 0);
+            const left = pose.x - extra;
             const right = pose.x + layout.inner.width * pose.scale + extra;
-            const top = pose.y - extra;
-            let closeX = right + CLOSE_BUTTON_GAP_PX;
-            let closeY = top;
-            if (closeX + CLOSE_BUTTON_PX > window.innerWidth - 8) {
-                closeX = Math.max(8, right - CLOSE_BUTTON_PX);
-                closeY = Math.max(8, top - CLOSE_BUTTON_PX - 4);
-            }
-            closeBtn.style.transform = `translate3d(${closeX}px, ${closeY}px, 0)`;
+            const bottom = pose.y + layout.inner.height * pose.scale + extra;
+            const beside = cartFitsBeside(layout);
+            const cartX = beside ? left - CART_GAP_PX - CART_MARK_PX : right - CART_MARK_PX;
+            const cartY = beside ? bottom - CART_MARK_PX : bottom + GALLERY_BELOW_GAP_PX;
+            cartMark.el.style.transform = `translate3d(${cartX}px, ${cartY}px, 0)`;
         };
 
         // Text is rewritten on every open and every switch, so the caption can
@@ -3105,6 +2189,7 @@ function Clothing() {
             const details = info && String(info.details || '').trim();
             const description = info && String(info.description || '').trim();
             const links = info && Array.isArray(info.links) ? info.links : [];
+            cartMark.setPhoto(spec, info?.title);
             resetPanelFieldChrome();
             setMarkedText(panelTitle, info ? info.title : '');
             panelYear.textContent = info && info.year ? info.year : '';
@@ -3135,10 +2220,20 @@ function Clothing() {
             panel.scrollTop = 0;
         };
 
+        // The words stand in the middle beside the photo. Where they would reach
+        // down to the cart graphic, they get the room above it.
+        const heightAboveCart = (height, wordsH) => {
+            const above = height - CART_MARK_PX - 4;
+            return (height + wordsH) / 2 > above ? above : height;
+        };
+
         // Parked at the flyer's resting place, like the caption.
         const placePanel = (layout) => {
             if (!GALLERY_PANEL_ENABLED || panel.hidden || !layout?.panel) return;
             let box = layout.panel;
+            if (!box.beside && !cartFitsBeside(layout)) {
+                box = { ...box, width: box.width - CART_MARK_PX - 16 };
+            }
             panel.classList.toggle('is-below', !box.beside);
             panel.classList.toggle('is-compact', !!box.compact);
             panel.style.height = `${Math.round(box.height)}px`;
@@ -3164,6 +2259,10 @@ function Clothing() {
             panel.style.width = `${Math.round(box.width) + PANEL_INK_PAD_PX}px`;
             panel.style.transform =
                 `translate3d(${Math.round(box.left)}px, ${Math.round(box.top)}px, 0)`;
+            if (box.beside) {
+                const height = heightAboveCart(box.height, panelInner.offsetHeight);
+                panel.style.height = `${Math.round(height)}px`;
+            }
         };
 
         // Edge triggered: the sweep starts the moment the slide lands.
@@ -3187,129 +2286,6 @@ function Clothing() {
             startPanelReveal();
         };
 
-        const beginRowSyncProbe = () => {
-            if (!ROW_SYNC_PROBE) return;
-            rowSyncUntil = Number.POSITIVE_INFINITY;
-            rowSyncLast = new Map();
-        };
-
-        const endRowSyncProbe = () => {
-            if (!ROW_SYNC_PROBE) return;
-            rowSyncUntil = performance.now() + 1500;
-        };
-
-        const sampleRowSyncProbe = (now) => {
-            if (!ROW_SYNC_PROBE || !rowSyncUntil || now > rowSyncUntil) return;
-            const { first, last } = visibleBounds();
-            const deltas = [];
-            for (let row = first; row <= last; row += 1) {
-                let tile = null;
-                for (let i = 0; i < pool.length; i += 1) {
-                    const slot = pool[i];
-                    if (slot.row !== row || slot.frozen || !slotIsLive(slot)) continue;
-                    if (slot.x + slot.width <= 0 || slot.x >= viewportWidth) continue;
-                    if (!tile || slot.x < tile.x) tile = slot;
-                }
-                if (!tile || tile.paintedX == null) continue;
-                const prev = rowSyncLast.get(row);
-                rowSyncLast.set(row, {
-                    x: tile.paintedX,
-                    writer: tile.paintedWriter || positionWriter,
-                });
-                if (!prev) continue;
-                deltas.push({
-                    row,
-                    dx: tile.paintedX - prev.x,
-                    writer: tile.paintedWriter || positionWriter,
-                    x: tile.paintedX,
-                });
-            }
-            if (deltas.length < 2) return;
-            let min = deltas[0].dx;
-            let max = deltas[0].dx;
-            for (let i = 1; i < deltas.length; i += 1) {
-                if (deltas[i].dx < min) min = deltas[i].dx;
-                if (deltas[i].dx > max) max = deltas[i].dx;
-            }
-            if (max - min > 0.5) {
-                console.warn('[row-sync] rows moved apart', {
-                    spread: Math.round((max - min) * 100) / 100,
-                    rows: deltas.map((item) => ({
-                        row: item.row,
-                        dx: Math.round(item.dx * 100) / 100,
-                        writer: item.writer,
-                    })),
-                    writers: [...new Set(deltas.map((item) => item.writer))],
-                });
-            }
-            if (now >= rowSyncUntil && rowSyncUntil !== Number.POSITIVE_INFINITY) {
-                rowSyncUntil = 0;
-                rowSyncLast = new Map();
-            }
-        };
-
-        const startCloseProbe = (slot) => {
-            if (!CLOSE_PROBE || !slot) return;
-            const neighbor = pool.find((item) => (
-                item !== slot
-                && item.row === slot.row
-                && !item.frozen
-            ));
-            closeProbe = {
-                slot,
-                neighbor: neighbor || null,
-                lastHomeX: slot.x,
-                lastNeighborX: neighbor ? neighbor.x : slot.x,
-                lastNow: performance.now(),
-                handedOff: false,
-                until: 0,
-                maxStepDiff: 0,
-                longFrames: [],
-                mismatches: 0,
-            };
-        };
-
-        const sampleCloseProbe = (now) => {
-            if (!closeProbe) return;
-            const dtMs = now - closeProbe.lastNow;
-            if (dtMs > 20) {
-                const ms = Math.round(dtMs * 10) / 10;
-                closeProbe.longFrames.push(ms);
-                console.warn('[close-probe] long frame', ms);
-            }
-            const homeX = closeProbe.slot.x;
-            const neighborX = closeProbe.neighbor ? closeProbe.neighbor.x : homeX;
-            const homeStep = homeX - closeProbe.lastHomeX;
-            const neighborStep = neighborX - closeProbe.lastNeighborX;
-            const diff = Math.abs(homeStep - neighborStep);
-            if (diff > 0.5) {
-                closeProbe.mismatches += 1;
-                console.warn('[close-probe] x-step mismatch', {
-                    homeStep,
-                    neighborStep,
-                    diff,
-                });
-            }
-            closeProbe.maxStepDiff = Math.max(closeProbe.maxStepDiff, diff);
-            closeProbe.lastHomeX = homeX;
-            closeProbe.lastNeighborX = neighborX;
-            closeProbe.lastNow = now;
-            if (closeProbe.handedOff && closeProbe.until && now >= closeProbe.until) {
-                console.info('[close-probe] done', {
-                    maxStepDiff: closeProbe.maxStepDiff,
-                    mismatches: closeProbe.mismatches,
-                    longFrames: closeProbe.longFrames,
-                });
-                closeProbe = null;
-            }
-        };
-
-        const markCloseProbeHandoff = (now) => {
-            if (!closeProbe || closeProbe.handedOff) return;
-            closeProbe.handedOff = true;
-            closeProbe.until = now + 1000;
-        };
-
         const handoffHomeTile = () => {
             if (!viewer || viewer.handedOff || viewer.closeExitRight) return;
             const slot = viewer.slot;
@@ -3318,13 +2294,6 @@ function Clothing() {
             if (activeFlyer) placeNode(activeFlyer, live);
             viewer.pose = live;
             viewer.thumbOpacity = 1;
-            if (CLOSE_PROBE) {
-                const tile = liveThumb(slot);
-                const miss = Math.hypot(live.x - tile.left, live.y - tile.top);
-                if (miss > 0.5) {
-                    console.warn('[close-probe] flyer/tile miss at handoff', { miss, live, tile });
-                }
-            }
             revealSlot(slot);
             overlay.style.pointerEvents = 'none';
             if (activeFlyer?.root) {
@@ -3332,7 +2301,6 @@ function Clothing() {
                 activeFlyer.root.style.willChange = 'auto';
             }
             viewer.handedOff = true;
-            markCloseProbeHandoff(performance.now());
             if (fineHover) syncHover(true);
         };
 
@@ -3343,39 +2311,28 @@ function Clothing() {
                 && homeTileStillThere(slot, viewer.shownKey, viewer.tileGone);
             const departures = viewer.departures;
             const flyer = activeFlyer;
-            quietRows = new Set();
-            if (slot) quietRows.add(slot.row);
-            departures.forEach((dep) => {
-                if (dep.slot) quietRows.add(dep.slot.row);
-            });
-            quietRowsUntil = performance.now() + 1200;
             viewer = null;
             if (revealHome) revealSlot(slot);
+            else paint(slot);
             const leftoverFlyers = [];
             departures.forEach((dep) => {
-                if (homeTileStillThere(dep.slot, dep.shownKey, dep.tileGone)) {
-                    revealSlot(dep.slot);
-                }
+                paint(dep.slot);
                 if (dep.flyer?.root) dep.flyer.root.hidden = true;
                 leftoverFlyers.push(dep.flyer);
             });
             if (flyer?.root) flyer.root.hidden = true;
             activeFlyer = homeFlyer;
             closeBtn.hidden = true;
+            cartMark.el.hidden = true;
             caption.style.opacity = '0';
             caption.hidden = true;
             panelShown = false;
             panel.classList.remove('is-leaving');
             panel.style.opacity = '0';
             panel.style.pointerEvents = 'none';
-            closeBtn.style.willChange = 'auto';
             if (menuEl) {
                 menuEl.style.opacity = '';
                 menuEl.style.pointerEvents = '';
-            }
-            if (hoverSlot && !slotHasLoadedPhoto(hoverSlot)) {
-                hoverSlot.el.classList.remove('is-hovered');
-                hoverSlot = null;
             }
             if (slot?.el) {
                 window.setTimeout(() => {
@@ -3405,10 +2362,10 @@ function Clothing() {
                 searchBoard.classList.remove('is-viewer-open');
                 applyRows(0);
                 unlockScroll();
+                layoutHeld = false;
                 if (searchActive && searchLayoutStale) relayoutSearchBoard();
+                if (resizeMissed) relayoutPage();
                 syncPlayback();
-                releaseLayoutWrites(1600);
-                endRowSyncProbe();
             };
             const later = typeof requestIdleCallback === 'function'
                 ? (fn) => requestIdleCallback(fn, { timeout: 280 })
@@ -3423,6 +2380,7 @@ function Clothing() {
         const advanceDepartures = (now) => {
             if (!viewer) return;
             const duration = Math.max(1, viewer.duration);
+            const landed = [];
             viewer.departures = viewer.departures.filter((dep) => {
                 const raw = Math.min(1, (now - dep.t0) / duration);
                 const amount = easeClose(raw);
@@ -3455,9 +2413,7 @@ function Clothing() {
                 setFlyerFrame(dep.flyer, dep.frameOpacity);
                 if (reducedMotion) dep.flyer.root.style.opacity = String(1 - amount);
                 if (raw >= 1) {
-                    if (homeTileStillThere(dep.slot, dep.shownKey, dep.tileGone)) {
-                        revealSlot(dep.slot);
-                    }
+                    landed.push(dep.slot);
                     if (dep.flyer?.root) dep.flyer.root.hidden = true;
                     if (viewer && viewer.phase === 'closing') deferredFlyers.push(dep.flyer);
                     else releaseFlyer(dep.flyer);
@@ -3465,15 +2421,16 @@ function Clothing() {
                 }
                 return true;
             });
+            landed.forEach(paint);
         };
 
-        const syncCloseButton = () => {
+        const syncCartMark = () => {
             const show = viewer && viewer.phase === 'open' && !viewer.closeDone;
-            closeBtn.style.opacity = show ? '1' : '0';
-            closeBtn.style.pointerEvents = show ? 'auto' : 'none';
+            cartMark.el.style.opacity = show ? '1' : '0';
+            cartMark.el.style.pointerEvents = show ? 'auto' : 'none';
         };
 
-        const advanceViewer = (now, dt) => {
+        const advanceViewer = (now) => {
             if (!viewer) return;
             if (
                 viewer.phase === 'open'
@@ -3486,7 +2443,7 @@ function Clothing() {
                     viewer.thumbOpacity = 0;
                     placeOverlay(viewer.to, viewer.layout);
                     viewer.settled = true;
-                    syncCloseButton();
+                    syncCartMark();
                     syncCaption();
                     syncPanel();
                 }
@@ -3501,7 +2458,8 @@ function Clothing() {
                 viewer.rowAmount = easeOpen(Math.min(1, (now - viewer.rowT0) / duration));
                 if (viewer.rowAmount >= 1) viewer.rowMotion = 'hold';
             } else if (viewer.rowMotion === 'out') {
-                viewer.rowAmount = 1 - easeClose(Math.min(1, (now - viewer.rowT0) / closeDuration));
+                const back = Math.max(0, now - viewer.rowT0) / Math.max(1, closeDuration - viewer.rowWait);
+                viewer.rowAmount = 1 - easeClose(Math.min(1, back));
             } else {
                 viewer.rowAmount = 1;
             }
@@ -3529,7 +2487,6 @@ function Clothing() {
                         viewer.slideT0 = now;
                     } else {
                         viewer.phase = 'open';
-                        closeBtn.style.willChange = 'auto';
                     }
                 }
             } else if (viewer.phase === 'sliding') {
@@ -3541,10 +2498,7 @@ function Clothing() {
                 const x = viewer.openTo.x + (viewer.to.x - viewer.openTo.x) * amount;
                 placeOverlay({ x, y: viewer.to.y, scale: 1 }, viewer.layout);
                 syncLargeFade(now);
-                if (raw >= 1) {
-                    viewer.phase = 'open';
-                    closeBtn.style.willChange = 'auto';
-                }
+                if (raw >= 1) viewer.phase = 'open';
             } else if (viewer.phase === 'open') {
                 viewer.thumbOpacity = 0;
                 viewer.frameOpacity = 1;
@@ -3558,7 +2512,7 @@ function Clothing() {
                 viewer.frameOpacity = reducedMotion ? 1 - amount : frameOpacityFor('closing', amount);
                 viewer.closeDone = raw >= 1;
                 if (GALLERY_PANEL_ENABLED && !panel.hidden) {
-                    const fade = Math.min(1, (now - viewer.closeT0) / Math.max(1, GALLERY_TEXT_OUT_MS));
+                    const fade = Math.min(1, (now - viewer.closeT0) / CLOSE_TEXT_OUT_MS);
                     panel.style.opacity = String(1 - fade);
                 }
                 if (!viewer.closeExitRight) {
@@ -3588,7 +2542,7 @@ function Clothing() {
 
             if (!viewer) return;
             if (viewer.phase !== 'closing') {
-                syncCloseButton();
+                syncCartMark();
                 syncCaption();
                 syncPanel();
             }
@@ -3603,7 +2557,6 @@ function Clothing() {
                             activeFlyer.root.style.willChange = 'auto';
                         }
                         viewer.handedOff = true;
-                        markCloseProbeHandoff(now);
                     }
                 }
                 if (viewer.departures.length === 0 && !viewer.finishScheduled) {
@@ -3617,11 +2570,10 @@ function Clothing() {
         };
 
         const openViewer = (slot) => {
-            const spec = slot && displayedSpec(slot);
+            const spec = slot && slot.spec;
             if (viewer || !spec) return;
 
             const now = performance.now();
-            beginRowSyncProbe();
             lockScroll();
             cacheStreamOrigin();
             const layout = layoutViewer(spec, slot);
@@ -3651,6 +2603,7 @@ function Clothing() {
                 homeRow: slot.row,
                 rowMotion: 'in',
                 rowT0: now,
+                rowWait: 0,
                 rowAmount: 0,
                 thumbOpacity: 0,
                 frameOpacity: 0,
@@ -3687,13 +2640,10 @@ function Clothing() {
             clipOverlayToHeader();
             overlay.hidden = false;
             overlay.style.pointerEvents = '';
+            cartMark.el.hidden = false;
+            cartMark.el.style.opacity = '0';
             closeBtn.hidden = false;
-            closeBtn.style.opacity = '0';
-            closeBtn.style.willChange = 'transform, opacity';
-            if (hoverSlot) {
-                hoverSlot.el.classList.remove('is-hovered');
-                hoverSlot = null;
-            }
+            dropHover(true);
             paint(slot);
             applyRows(0);
             play();
@@ -3726,7 +2676,7 @@ function Clothing() {
                 layout = dep.layout;
                 spec = dep.spec;
             } else {
-                spec = displayedSpec(slot);
+                spec = slot.spec;
                 if (!spec) return;
                 layout = layoutViewer(spec, slot);
                 node = trackFlyer(makeFlyer());
@@ -3802,6 +2752,7 @@ function Clothing() {
             sizeFlyer(node, layout);
             if (!viewer.largeReady) armLarge(node, spec);
             else loadLarge(spec, { priority: 'high', reason: 'open' });
+            dropHover(true);
             paint(slot);
             play();
         };
@@ -3813,7 +2764,8 @@ function Clothing() {
             viewer.phase = 'closing';
             viewer.settled = false;
             viewer.rowMotion = 'out';
-            viewer.rowT0 = now;
+            viewer.rowWait = panelShown ? CLOSE_TEXT_OUT_MS : 0;
+            viewer.rowT0 = now + viewer.rowWait;
             viewer.closeFrom = viewer.pose;
             viewer.closeT0 = now;
             viewer.closeDuration = duration;
@@ -3831,7 +2783,6 @@ function Clothing() {
             viewer.handedOff = false;
             viewer.thumbOpacity = closingTo.exitRight ? 0 : 0.001;
             if (!closingTo.exitRight) prepareHomeTile(viewer.slot);
-            startCloseProbe(viewer.slot);
             caption.style.opacity = '0';
             // Freeze the sweep where it is; opacity is driven on the same rAF
             // as the shrink so the CSS panel transition cannot fight it.
@@ -3840,10 +2791,9 @@ function Clothing() {
             panel.classList.add('is-leaving');
             panel.style.transition = 'none';
             panel.style.pointerEvents = 'none';
-            closeBtn.style.opacity = '0';
-            closeBtn.style.pointerEvents = 'none';
+            cartMark.el.style.opacity = '0';
+            cartMark.el.style.pointerEvents = 'none';
             activeFlyer.root.style.willChange = 'transform, opacity';
-            closeBtn.style.willChange = 'opacity';
             play();
         };
 
@@ -3877,578 +2827,113 @@ function Clothing() {
             switchTo(slot);
         };
 
-        const bindItem = (slot) => {
-            const el = slot.el;
+        const wasTapped = (event, start) => (
+            Math.abs(event.clientX - start.x) <= TAP_SLACK_PX
+            && Math.abs(event.clientY - start.y) <= TAP_SLACK_PX
+        );
+
+        // One set of listeners for a whole row. Its photos move by themselves, so
+        // the one that is meant is looked up by its place at that moment.
+        const bindRow = (rowEl) => {
+            let pressed = null;
+
+            const slotAt = (event) => {
+                cacheStreamOrigin();
+                const index = Number(rowEl.dataset.rowIndex);
+                const x = event.clientX - viewOriginX;
+                const slot = stream.tileAt(index, x);
+                if (slot || event.pointerType !== 'touch') return slot;
+                return stream.tileAt(index, x - TAP_SLACK_PX) || stream.tileAt(index, x + TAP_SLACK_PX);
+            };
+
+            rowEl.addEventListener('pointerdown', (event) => {
+                const slot = slotAt(event);
+                pressed = slot && {
+                    slot,
+                    spec: slot.spec,
+                    x: event.clientX,
+                    y: event.clientY,
+                    id: event.pointerId,
+                };
+                // A finger may only be scrolling. The big file waits for the tap.
+                if (slot && event.pointerType !== 'touch') scheduleLarge(slot.spec, 'pointerdown');
+            });
+            rowEl.addEventListener('pointerup', (event) => {
+                if (event.pointerType !== 'touch' || !pressed || pressed.id !== event.pointerId) return;
+                const { slot, spec } = pressed;
+                const tapped = wasTapped(event, pressed);
+                pressed = null;
+                if (!tapped || slot.spec !== spec) return;
+                openTouchId = event.pointerId;
+                swallowNextClick = true;
+                markTouchToggle();
+                activateSlot(slot);
+            });
+            rowEl.addEventListener('click', (event) => {
+                if (isGhostClick()) {
+                    event.stopPropagation();
+                    return;
+                }
+                // The photo that was pressed, even if it has moved on since.
+                const same = pressed && pressed.slot.spec === pressed.spec && wasTapped(event, pressed);
+                const slot = same ? pressed.slot : slotAt(event);
+                pressed = null;
+                if (!slot) return;
+                event.stopPropagation();
+                activateSlot(slot);
+            });
+            rowEl.addEventListener('keydown', (event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                const slot = stream.tileOf(event.target);
+                if (!slot) return;
+                event.preventDefault();
+                activateSlot(slot);
+            });
+        };
+
+        const bindSearchTile = (slot) => {
+            const { el } = slot;
+            let start = null;
             el.className = 'stream-item';
             el.tabIndex = 0;
             el.setAttribute('role', 'button');
             el.setAttribute('aria-label', 'Open image');
             el.addEventListener('pointerdown', (event) => {
                 if (event.pointerType === 'touch') {
-                    slot.tapX = event.clientX;
-                    slot.tapY = event.clientY;
-                    slot.touchId = event.pointerId;
-                    // A finger may only be scrolling. The big file waits for the tap.
+                    start = { x: event.clientX, y: event.clientY, id: event.pointerId };
                     return;
                 }
                 scheduleLarge(slot.spec, 'pointerdown');
             });
             el.addEventListener('pointerup', (event) => {
-                if (event.pointerType !== 'touch') return;
-                const dx = Math.abs(event.clientX - slot.tapX);
-                const dy = Math.abs(event.clientY - slot.tapY);
-                if (dx > 12 || dy > 12) return;
-                slot.openedFromTap = true;
-                openTouchId = slot.touchId;
+                if (event.pointerType !== 'touch' || !start || !wasTapped(event, start)) return;
+                openTouchId = start.id;
                 swallowNextClick = true;
                 markTouchToggle();
                 activateSlot(slot);
             });
-            if (fineHover) {
-                el.addEventListener('mouseenter', () => {
-                    slot.hoverTimer = window.setTimeout(() => {
-                        scheduleLarge(slot.spec, 'hover');
-                    }, LARGE_HOVER_DELAY_MS);
-                });
-                el.addEventListener('mouseleave', () => {
-                    if (slot.hoverTimer) {
-                        window.clearTimeout(slot.hoverTimer);
-                        slot.hoverTimer = 0;
-                    }
-                });
-            }
             el.addEventListener('click', (event) => {
                 event.stopPropagation();
-                if (slot.openedFromTap || isGhostClick()) {
-                    slot.openedFromTap = false;
-                    return;
-                }
-                activateSlot(slot);
+                if (!isGhostClick()) activateSlot(slot);
             });
             el.addEventListener('keydown', (event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    activateSlot(slot);
-                }
+                if (event.key !== 'Enter' && event.key !== ' ') return;
+                event.preventDefault();
+                activateSlot(slot);
             });
-        };
-
-        const slotIsLive = (slot) =>
-            !!(
-                slot
-                && slot.el
-                && rows[slot.row]
-                && slot.el.parentNode === rows[slot.row]
-            );
-
-        const purgeDeadSlots = (rowIndex) => {
-            for (let i = pool.length - 1; i >= 0; i -= 1) {
-                const slot = pool[i];
-                if (rowIndex != null && slot.row !== rowIndex) continue;
-                if (slotIsLive(slot)) continue;
-                endGlide(slot);
-                releaseReserved(slot.spec);
-                pool.splice(i, 1);
-            }
-        };
-
-        const populateRow = (rowIndex, specs, mode) => {
-            const rowEl = rows[rowIndex];
-            if (!rowEl) return;
-            return runAsWriter('populateRow', () => {
-            purgeDeadSlots(rowIndex);
-            rowEl.replaceChildren();
-            purgeDeadSlots(rowIndex);
-
-            const slots = specs.map((spec, i) => {
-                const el = document.createElement('div');
-                rowEl.appendChild(el);
-                const slot = {
-                    id: rowIndex * 1000 + i,
-                    el,
-                    row: rowIndex,
-                    x: 0,
-                    width: itemHeight,
-                    aspectRatio: 1,
-                    speed: 0,
-                    scale: 1,
-                    frozen: holdMotion,
-                    swayPhase: hash01(rowIndex * 50 + i) * Math.PI * 2,
-                };
-                bindItem(slot);
-                applyVisuals(slot, spec);
-                slot.speed = speedFor(slot.id);
-                applyDepth(slot);
-                return slot;
-            });
-
-            if (mode === 'enter-left') {
-                let edge = -notch;
-                slots.forEach((slot) => {
-                    slot.x = edge - slot.width;
-                    edge = slot.x - itemGap;
-                    paint(slot);
-                    pool.push(slot);
-                    markShown(slot.spec);
-                    releaseReserved(slot.spec);
-                });
-                return;
-            }
-
-            const typicalStride = itemHeight * avgAspect() + itemGap;
-            const stagger = -((rowIndex * 0.41 * typicalStride) % typicalStride);
-            const elapsed = (performance.now() - pageStartedAt) / 1000;
-            const phase = typicalStride > 0 ? (baseSpeed * elapsed) % typicalStride : 0;
-            let cursorX = stagger - typicalStride + phase;
-            slots.forEach((slot) => {
-                slot.x = cursorX;
-                cursorX += slot.width + itemGap;
-                paint(slot);
-                pool.push(slot);
-                markShown(slot.spec);
-                releaseReserved(slot.spec);
-            });
-            });
-        };
-
-        const packRow = (rowIndex, fromRight) => {
-            if (rowLayoutQuiet(rowIndex)) return;
-            const introPack = fromRight === true || introEntering.has(rowIndex);
-            if (layoutWritesQuiet() && !introPack) return;
-            runAsWriter('packRow', () => {
-                const mine = pool
-                    .filter((slot) => slot.row === rowIndex && slotIsLive(slot))
-                    .sort((a, b) => a.x - b.x);
-                const packFromRight = fromRight === undefined ? introEntering.has(rowIndex) : fromRight;
-                if (packFromRight) {
-                    for (let i = mine.length - 2; i >= 0; i -= 1) {
-                        mine[i].x = mine[i + 1].x - mine[i].width - itemGap;
-                        paint(mine[i]);
-                    }
-                    return;
-                }
-                for (let i = 1; i < mine.length; i += 1) {
-                    mine[i].x = mine[i - 1].x + mine[i - 1].width + itemGap;
-                    paint(mine[i]);
-                }
-            });
-        };
-
-        const rowNeedsCoverage = (rowIndex, mode) => {
-            const mine = pool
-                .filter((slot) => slot.row === rowIndex && slotIsLive(slot))
-                .sort((a, b) => a.x - b.x);
-            if (!mine.length) return true;
-            let left = mine[0];
-            let right = mine[mine.length - 1];
-            // The intro chain slides in from the left on its own. Don't lengthen
-            // it ahead of time; that skips the entrance.
-            if (mode === 'enter-left') return false;
-            return left.x > -notch - itemGap || right.x + right.width < viewportWidth;
-        };
-
-        const isRealGap = (gap, widthA, widthB) => {
-            const tile = Math.min(
-                widthA > 0 ? widthA : itemHeight,
-                widthB > 0 ? widthB : itemHeight
-            );
-            return gap > itemGap + tile * 0.5;
-        };
-
-        const appendSlotToRow = (rowIndex, spec, side) => {
-            const rowEl = rows[rowIndex];
-            if (!rowEl || !spec) return null;
-            const index = pool.filter((slot) => slot.row === rowIndex).length;
-            const el = document.createElement('div');
-            rowEl.appendChild(el);
-            const slot = {
-                id: rowIndex * 1000 + index,
-                el,
-                row: rowIndex,
-                x: 0,
-                width: itemHeight,
-                aspectRatio: 1,
-                speed: 0,
-                scale: 1,
-                frozen: holdMotion,
-                swayPhase: hash01(rowIndex * 50 + index) * Math.PI * 2,
-            };
-            bindItem(slot);
-            applyVisuals(slot, spec);
-            slot.speed = speedFor(slot.id);
-            applyDepth(slot);
-            const mine = pool.filter((entry) => entry.row === rowIndex && slotIsLive(entry));
-            if (side === 'left') {
-                const left = mine.reduce((best, entry) => (!best || entry.x < best.x ? entry : best), null);
-                slot.x = left ? left.x - slot.width - itemGap : -notch - slot.width;
-            } else {
-                const right = mine.reduce(
-                    (best, entry) =>
-                        !best || entry.x + entry.width > best.x + best.width ? entry : best,
-                    null
-                );
-                slot.x = right ? right.x + right.width + itemGap : 0;
-            }
-            paint(slot);
-            pool.push(slot);
-            releaseReserved(slot.spec);
-            return slot;
-        };
-
-        const insertSlotAt = (rowIndex, spec, x) => {
-            const slot = appendSlotToRow(rowIndex, spec, 'right');
-            if (!slot) return null;
-            slot.x = x;
-            paint(slot);
-            return slot;
-        };
-
-        const shiftSlotsFrom = (rowIndex, minX, delta) => {
-            if (!delta || layoutWritesQuiet() || rowLayoutQuiet(rowIndex)) return;
-            runAsWriter('shiftSlotsFrom', () => {
-                pool.forEach((slot) => {
-                    if (slot.row !== rowIndex || !slotIsLive(slot)) return;
-                    if (slot.x < minX - 0.5) return;
-                    slot.x += delta;
-                    paint(slot);
-                });
-            });
-        };
-
-        const fillRealGap = (rowIndex, leftX, rightX, leftWidth, rightWidth, grow) => {
-            if (layoutWritesQuiet() || rowLayoutQuiet(rowIndex)) return 0;
-            let added = 0;
-            let left = leftX;
-            let right = rightX;
-            for (let n = 0; n < 80; n += 1) {
-                if (!isRealGap(right - left, leftWidth, rightWidth)) return added;
-                const spec = takeReadySpec();
-                const width = spec
-                    ? itemHeight * (spec.aspectRatio || aspectFor(spec) || 1)
-                    : 0;
-                const x = grow === 'left'
-                    ? right - itemGap - width
-                    : left + itemGap;
-                const fits = spec && (
-                    grow === 'left'
-                        ? x >= left + itemGap - 0.5
-                        : x + width + itemGap <= right + 0.5
-                );
-                if (!fits) {
-                    if (spec) releaseReserved(spec);
-                    if (grow !== 'left') {
-                        const close = right - left - itemGap;
-                        if (close > 0.5) shiftSlotsFrom(rowIndex, right, -close);
-                    }
-                    return added;
-                }
-                const slot = insertSlotAt(rowIndex, spec, x);
-                if (!slot) {
-                    releaseReserved(spec);
-                    return added;
-                }
-                if (grow === 'left') {
-                    right = slot.x;
-                    rightWidth = slot.width;
-                } else {
-                    left = slot.x + slot.width;
-                    leftWidth = slot.width;
-                }
-                added += 1;
-            }
-            return added;
-        };
-
-        const fillRowToCover = async (rowIndex, mode) => {
-            if (rowLayoutQuiet(rowIndex)) return;
-            purgeDeadSlots(rowIndex);
-            for (let n = 0; n < 80 && rowNeedsCoverage(rowIndex, mode); n += 1) {
-                const spec = takeReadySpec();
-                if (!spec) break;
-                const mine = pool.filter((slot) => slot.row === rowIndex);
-                const minX = mine.length ? Math.min(...mine.map((slot) => slot.x)) : 0;
-                const side =
-                    mode === 'enter-left' || minX > -notch - itemGap
-                        ? 'left'
-                        : 'right';
-                const slot = appendSlotToRow(rowIndex, spec, side);
-                if (!slot) releaseReserved(spec);
-            }
-        };
-
-        const assignRowPhotos = (rowIndex) => {
-            if (rowAssignments.has(rowIndex)) return rowAssignments.get(rowIndex);
-            const raws = [];
-            const count = photosPerRow();
-            const used = new Set();
-            for (let i = 0; i < count; i += 1) {
-                const raw = dealRaw();
-                const key = photoKey(raw);
-                if (!raw || !key || used.has(key)) continue;
-                used.add(key);
-                raws.push(raw);
-            }
-            rowAssignments.set(rowIndex, raws);
-            return raws;
-        };
-
-        let bootPromises = null;
-        let holdMotion = false;
-        const startRow = (rowIndex, mode) => {
-            const rowEl = rows[rowIndex];
-            if (cancelled || !rowEl) return Promise.resolve();
-            const introStart = mode === 'enter-left';
-            if (!introStart && layoutWritesQuiet()) {
-                window.setTimeout(() => {
-                    if (cancelled) return;
-                    if (startedRows.has(rowIndex) && pool.some((slot) => slot.row === rowIndex && slotIsLive(slot))) {
-                        return;
-                    }
-                    startRow(rowIndex, mode);
-                }, layoutHeld ? 500 : 200);
-                return Promise.resolve();
-            }
-            rowEpoch[rowIndex] = (rowEpoch[rowIndex] || 0) + 1;
-            const epoch = rowEpoch[rowIndex];
-            startedRows.add(rowIndex);
-            rowPending.add(rowIndex);
-            introPlan.delete(rowIndex);
-            const raws = introStart ? assignRowPhotos(rowIndex) : [];
-            const stillHere = () =>
-                !cancelled
-                && rowEpoch[rowIndex] === epoch
-                && rows[rowIndex] === rowEl
-                && rowEl.isConnected;
-            const abortStart = () => {
-                raws.forEach(releaseReserved);
-                if (rowEpoch[rowIndex] !== epoch) return;
-                startedRows.delete(rowIndex);
-                rowPending.delete(rowIndex);
-                introEntering.delete(rowIndex);
-            };
-            const job = (async () => {
-                const specs = [];
-                if (introStart) {
-                    const decoded = await mapWithConcurrency(raws, DECODE_CONCURRENCY, decodeSmall);
-                    if (introTogether) await introTogether;
-                    if (!stillHere()) {
-                        abortStart();
-                        return;
-                    }
-                    const used = new Set();
-                    (decoded || []).forEach((spec) => {
-                        if (!spec?.img) return;
-                        const key = photoKey(spec);
-                        if (!key || used.has(key)) return;
-                        used.add(key);
-                        specs.push(spec);
-                    });
-                    while (specs.length < raws.length) {
-                        const extra = takeReadySpec();
-                        if (!extra) break;
-                        specs.push(extra);
-                    }
-                } else {
-                    const want = photosPerRow();
-                    for (let n = 0; n < want; n += 1) {
-                        const spec = takeReadySpec();
-                        if (!spec) break;
-                        specs.push(spec);
-                    }
-                    if (!stillHere()) {
-                        specs.forEach(releaseReserved);
-                        return;
-                    }
-                    if (specs.length < Math.min(want, 3)) {
-                        specs.forEach(releaseReserved);
-                        startedRows.delete(rowIndex);
-                        pumpSmalls();
-                        return;
-                    }
-                }
-                if (!stillHere()) {
-                    specs.forEach(releaseReserved);
-                    abortStart();
-                    return;
-                }
-                if (mode === 'enter-left') {
-                    introEntering.add(rowIndex);
-                    markIntroPlayed();
-                }
-                if (mode !== 'enter-left') rowEl.style.visibility = 'hidden';
-                populateRow(rowIndex, specs, mode);
-                await fillRowToCover(rowIndex, mode);
-                packRow(rowIndex, mode === 'enter-left');
-                if (!stillHere()) {
-                    abortStart();
-                    return;
-                }
-                pool.forEach((slot) => {
-                    if (slot.row !== rowIndex || slotHasLoadedPhoto(slot)) return;
-                    decodeOntoSlot(slot, libraryByKey.get(photoKey(slot.spec)) || slot.spec);
-                });
-                const mine = pool.filter((slot) => slot.row === rowIndex);
-                if (holdMotion) {
-                    mine.forEach((slot) => {
-                        slot.frozen = true;
-                    });
-                }
-                if (!stillHere()) {
-                    abortStart();
-                    return;
-                }
-                if (!holdMotion) {
-                    mine.forEach((slot) => {
-                        slot.frozen = false;
-                        paint(slot);
-                    });
-                }
-                if (mode === 'enter-left' || !rowNeedsCoverage(rowIndex, mode)) {
-                    rowEl.style.visibility = '';
-                }
-                if (viewer) applyRows(viewer.rowAmount || 0);
-                scheduleUpcoming();
-                syncPlayback();
-            })();
-            job.finally(() => {
-                if (rowEpoch[rowIndex] === epoch) rowPending.delete(rowIndex);
-            });
-            if (bootPromises) bootPromises.push({ index: rowIndex, job });
-            return job;
-        };
-
-        const introPlan = new Set();
-        let introNextAt = INTRO_FIRST_DELAY_SECONDS;
-
-        const rowIsEnteringFromLeft = (rowIndex) => {
-            if (!introEntering.has(rowIndex)) return false;
-            const mine = pool.filter((slot) => slot.row === rowIndex);
-            if (!mine.length) return true;
-            const maxX = Math.max(...mine.map((slot) => slot.x + slot.width));
-            if (maxX >= viewportWidth) {
-                introEntering.delete(rowIndex);
-                return false;
-            }
-            return true;
         };
 
         const placeRow = (index) => {
-            const rowEl = rows[index];
-            if (!rowEl) return;
-            rowEl.style.top = `${rowTopPx(index)}px`;
-            rowEl.style.height = `${itemHeight}px`;
+            if (rows[index]) rows[index].style.top = `${rowTopPx(index)}px`;
         };
 
-        const acquireRow = () => {
-            const rowEl = spareRows.pop() || document.createElement('div');
-            rowEl.className = 'floating-streams-row';
-            return rowEl;
-        };
-
-        const releaseRow = (rowEl) => {
-            rowEl.replaceChildren();
-            rowEl.remove();
-            rowEl.removeAttribute('style');
-            rowEl.removeAttribute('data-row-index');
-            rowEl.removeAttribute('data-blocked');
-            rowEl.removeAttribute('data-opacity');
-            rowEl.className = 'floating-streams-row';
-            spareRows.push(rowEl);
-        };
-
-        const removeRow = (index) => {
-            const rowEl = rows[index];
-            if (!rowEl) return;
-            if (viewer && viewer.slot && viewer.slot.row === index) return;
-            if (galleryBands.some((band) => band.row === index)) return;
-            if (closingBands.some((band) => band.row === index)) return;
-            for (let i = pool.length - 1; i >= 0; i -= 1) {
-                if (pool[i].row !== index) continue;
-                if (pool[i] === hoverSlot) hoverSlot = null;
-                endGlide(pool[i]);
-                releaseReserved(pool[i].spec);
-                pool.splice(i, 1);
-            }
-            seenRows.delete(index);
-            releaseRow(rowEl);
-            rows[index] = null;
-            rowEpoch[index] = (rowEpoch[index] || 0) + 1;
-            startedRows.delete(index);
-            rowPending.delete(index);
-            introPlan.delete(index);
-            introEntering.delete(index);
-            const assigned = rowAssignments.get(index);
-            if (assigned) assigned.forEach(releaseReserved);
-            rowAssignments.delete(index);
-        };
-
-        const rowIsCovered = (rowIndex) => {
-            const rowEl = rows[rowIndex];
-            if (!rowEl || rowEl.style.visibility === 'hidden') return false;
-            if (rowNeedsCoverage(rowIndex, 'filled')) return false;
-            const mine = pool.filter((slot) => slot.row === rowIndex && slotIsLive(slot));
-            return mine.length > 0 && mine.every((slot) => slotHasLoadedPhoto(slot));
-        };
-
-        // Fill from photos that are already decoded. A row stays hidden until
-        // it is covered, so a blank or half-filled band is never what paints.
-        // The intro still owns its rows through startRow.
-        const fillRowNow = (rowIndex) => {
-            const rowEl = rows[rowIndex];
-            if (!rowEl || cancelled || rowLayoutQuiet(rowIndex)) return false;
-            if (introPlan.has(rowIndex) && pageScroll() < 8) return false;
-            if (introEntering.has(rowIndex) || rowPending.has(rowIndex)) return false;
-            if (rowIsCovered(rowIndex)) return true;
-            packChain(rowIndex);
-            startedRows.add(rowIndex);
-            for (let n = 0; n < 40 && rowNeedsCoverage(rowIndex, 'filled'); n += 1) {
-                const spec = takeReadySpec() || reclaimOffscreenSpec();
-                if (!spec) break;
-                const mine = pool.filter((slot) => slot.row === rowIndex && slotIsLive(slot));
-                const minX = mine.length ? Math.min(...mine.map((slot) => slot.x)) : 0;
-                const side = minX > -notch - itemGap ? 'left' : 'right';
-                const slot = appendSlotToRow(rowIndex, spec, side);
-                if (!slot) {
-                    releaseReserved(spec);
-                    break;
-                }
-            }
-            const mine = pool.filter((slot) => slot.row === rowIndex && slotIsLive(slot));
-            const covered = mine.length > 0
-                && mine.every((slot) => slotHasLoadedPhoto(slot))
-                && !rowNeedsCoverage(rowIndex, 'filled');
-            if (covered) {
-                rowEl.style.visibility = '';
-                if (!running) syncPlayback();
-                if (viewer) applyRows(viewer.rowAmount || 0);
-                return true;
-            }
-            rowEl.style.visibility = 'hidden';
-            if (!mine.length) startedRows.delete(rowIndex);
-            return false;
-        };
-
-        const ensureRow = (index) => {
-            if (!rows[index]) {
-                const rowEl = acquireRow();
-                rowEl.dataset.rowIndex = String(index);
-                if (!(introPlan.has(index) && pageScroll() < 8)) rowEl.style.visibility = 'hidden';
-                section.appendChild(rowEl);
-                rows[index] = rowEl;
-                rowPose[index] = { ty: 0, scale: 1 };
+        // One that comes in while a photo is open vanishes behind it like the rest.
+        const openRow = (index) => {
+            if (!stream.has(index)) {
+                stream.open(index);
+                if (viewer) applyRows(viewer.rowAmount);
             }
             placeRow(index);
-            if (introPlan.has(index) && pageScroll() < 8) return;
-            if (introEntering.has(index) || rowPending.has(index)) return;
-            if (introPlan.has(index)) introPlan.delete(index);
-            // Repeat visits still wait on startRow before the section is shown.
-            if (bootPromises) {
-                const live = pool.some((slot) => slot.row === index && slotIsLive(slot));
-                if (startedRows.has(index) && live) return;
-                startRow(index, 'filled');
-                return;
-            }
-            fillRowNow(index);
         };
 
         const growSection = (throughIndex) => {
@@ -4458,219 +2943,282 @@ function Clothing() {
             section.style.height = `${rowTopPx(allocatedRows)}px`;
         };
 
-        let mountedKey = '';
-        let mountedSpan = '';
-        let aheadToken = 0;
-        // How many rows stay ready above and below the screen. Very wide rows use
-        // up the photos sooner, so they get fewer.
-        const nearbyRows = (onScreen) => {
-            const perScreen = Math.max(onScreen, Math.ceil(viewHeight() / Math.max(1, stridePx())));
-            const spare = STREAM_LIBRARY.length - perScreen * photosPerRow() - readyPoolMin();
-            const total = Math.max(2, Math.floor(spare / photosPerRow()));
-            const below = Math.max(1, Math.min(perScreen * 2, Math.round(total * 0.65)));
-            return { below, above: Math.max(1, Math.min(perScreen, total - below)) };
-        };
+        // The rows on the screen, and the key of what was mounted for them.
+        let shownFrom = 0;
+        let shownTo = -1;
+        let mountedRange = '';
+        // Rows on the screen that have nothing to show yet.
+        const lateRows = new Set();
+        // True when a row had to go without photos.
+        let photosShort = false;
+        let fillFrame = 0;
+        let buildFrame = 0;
+        let buildTimer = 0;
+        let rowsSlideUntil = 0;
 
-        const mountRange = () => {
-            const { first, last } = visibleBounds();
-            const aheadRows = lookaheadRows();
-            mountedSpan = `${first}:${last}`;
-            mountedKey = mountedSpan;
-            growSection(last + aheadRows);
-            // A row that was on the screen gets new photos when it leaves. Nearby
-            // rows nobody has seen yet are left alone: rebuilding those as well,
-            // each time a row crossed the edge, made scrolling stutter. Rows
-            // further away are unloaded.
-            for (let index = Math.min(seenFrom, first); index <= Math.max(seenTo, last); index += 1) {
-                seenRows.add(index);
-            }
-            seenFrom = first;
-            seenTo = last;
-            const { above, below } = nearbyRows(last - first + 1);
-            const from = first - above;
-            const to = last + Math.min(aheadRows, below);
-            const past = [];
-            const ahead = [];
-            for (let index = 0; index < rows.length; index += 1) {
-                if (!rows[index] || (index >= first && index <= last)) continue;
-                if (seenRows.has(index) || index < from || index > to) removeRow(index);
-                else if (scrollDir < 0 ? index > last : index < first) past.push(index);
-                else ahead.push(index);
-            }
-            // When loaded photos run short, the rows already scrolled past give
-            // theirs to the rows coming up, and those give theirs to the screen.
-            const missing = (start, end) => {
-                let count = 0;
-                for (let index = Math.max(0, start); index <= end; index += 1) {
-                    if (!rowIsCovered(index)) count += 1;
-                }
-                return count;
-            };
-            const giveUp = (nearby, wanted) => {
-                const away = (index) => Math.max(first - index, index - last);
-                nearby.sort((a, b) => away(b) - away(a));
-                while (nearby.length && readyPoolCount() <= (wanted + 1) * photosPerRow()) {
-                    removeRow(nearby.shift());
-                }
-            };
-            const onScreen = missing(first, last);
-            const next = scrollDir < 0 ? missing(from, first - 1) : missing(last + 1, to);
-            giveUp(past, onScreen + next);
-            if (onScreen) giveUp(ahead, onScreen);
-            for (let index = first; index <= last; index += 1) ensureRow(index);
-            if (last + 1 <= to && readyPoolCount() > photosPerRow()) ensureRow(last + 1);
-            const token = aheadToken + 1;
-            aheadToken = token;
-            const restFrom = last + 2;
-            const fillAhead = (start) => {
-                if (cancelled || token !== aheadToken || searchActive) return;
-                // Rows that are ready only need to be in the right place.
-                let next = start;
-                for (; next <= to && rowIsCovered(next); next += 1) placeRow(next);
-                if (next > to) return;
-                if (readyPoolCount() <= photosPerRow()) {
-                    if (decodedSpecs.size < STREAM_LIBRARY.length - 2) {
-                        window.setTimeout(() => fillAhead(next), 120);
-                    }
-                    return;
-                }
-                const end = Math.min(to, next + 1);
-                for (let index = next; index <= end; index += 1) ensureRow(index);
-                if (end < to) window.setTimeout(() => fillAhead(end + 1), 0);
-            };
-            if (restFrom <= to) window.setTimeout(() => fillAhead(restFrom), 0);
-            const fillAbove = (start) => {
-                if (cancelled || token !== aheadToken || searchActive) return;
-                let index = start;
-                for (; index >= Math.max(0, from) && rowIsCovered(index); index -= 1) placeRow(index);
-                if (index < Math.max(0, from) || readyPoolCount() <= photosPerRow()) return;
-                ensureRow(index);
-                window.setTimeout(() => fillAbove(index - 1), 0);
-            };
-            if (first > 0 && readyPoolCount() > photosPerRow()) ensureRow(first - 1);
-            if (first > 1) window.setTimeout(() => fillAbove(first - 2), 0);
-            pumpSmalls();
-            const keep = new Set();
-            pool.forEach((slot) => {
-                const key = photoKey(slot.spec);
-                if (key) keep.add(key);
-            });
-            rowAssignments.forEach((raws) => {
-                raws.forEach((item) => {
-                    const key = photoKey(item);
-                    if (key) keep.add(key);
-                });
-            });
-            [...reserved].forEach((key) => {
-                if (!keep.has(key)) reserved.delete(key);
-            });
-            repairVisibleRows(first, last);
-        };
+        const isScrolling = () => performance.now() - lastScrollT < SCROLLING_MS;
+        const isAtRest = () => performance.now() - lastScrollT >= AT_REST_MS;
+        // The last scroll that the waiting rows have caught up with.
+        let restedAfter = 0;
 
+        // A photo that is opening or closing has the screen to itself.
+        const photoIsMoving = () => (
+            (!!viewer && viewer.phase !== 'open')
+            || closingBands.length > 0
+            || performance.now() < rowsSlideUntil
+        );
+
+        // A row of the intro stays empty until it is its turn.
         const introProtect = (index) => introPlan.has(index) && pageScroll() < 8;
 
-        const rowLooksInvisible = (rowEl) => {
-            if (!rowEl) return true;
-            return (
-                rowEl.style.visibility === 'hidden'
-                || rowEl.style.opacity === '0'
-                || rowEl.dataset.opacity === '0'
-            );
+        const drift = () => {
+            if (!running || reducedMotion || searchActive) return;
+            stream.drift(shownFrom - 1, shownTo + 1);
         };
 
-        const warnRowRepair = (index, issue, extra) => {
-            if (process.env.NODE_ENV === 'production') return;
-            console.warn('[clothing] repaired row', {
-                row: index,
-                issue,
-                introWaiting: introPlan.has(index),
-                entering: introEntering.has(index),
-                started: startedRows.has(index),
-                scroll: Math.round(pageScroll()),
-                ...extra,
-            });
+        const fadeIn = (rowEl) => {
+            if (reducedMotion || typeof rowEl.animate !== 'function') return;
+            rowEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ROW_FADE_MS, easing: 'ease-out' });
         };
 
-        const repairVisibleRows = (from, to) => {
-            if (cancelled || layoutWritesQuiet()) return;
-            return runAsWriter('repairVisibleRows', () => {
-            if (from == null || to == null) {
-                const bounds = visibleBounds();
-                const buffer =
-                    window.innerWidth <= MOBILE_BREAKPOINT_PX ? MOBILE_ROW_BUFFER : ROW_BUFFER;
-                from = Math.max(0, bounds.first - buffer);
-                to = bounds.last + buffer;
-            }
-            purgeDeadSlots();
-            if (!holdMotion) {
-                pool.forEach((slot) => {
-                    if (slot.frozen) slot.frozen = false;
-                });
-            }
-            for (let index = from; index <= to; index += 1) {
-                if (rowLayoutQuiet(index)) continue;
-                if (introProtect(index)) continue;
-                if (!rows[index]) {
-                    warnRowRepair(index, 'missing');
-                    ensureRow(index);
-                    continue;
-                }
-                const rowEl = rows[index];
-                if (!viewer && !rowPending.has(index) && rowLooksInvisible(rowEl)) {
-                    const loaded = pool.filter((slot) => (
-                        slot.row === index && slotIsLive(slot) && slotHasLoadedPhoto(slot)
-                    ));
-                    if (loaded.length && !rowNeedsCoverage(index, 'filled')) {
-                        rowEl.style.opacity = '';
-                        rowEl.style.visibility = '';
-                        rowEl.removeAttribute('data-opacity');
-                        rowEl.removeAttribute('data-blocked');
-                        rowEl.style.pointerEvents = '';
+        // While photos are still coming in, a row waits until there are enough
+        // for all of it.
+        const fillRow = (index) => {
+            const needed = photosAcross();
+            if (loader.busy() && deck.count(isLoaded, needed, index) < needed) return false;
+            return stream.fill(index);
+        };
+
+        // Fills the rows on the screen that weren't ready when they came on it. A
+        // few at a time, unless it has to be done at once.
+        const fillScreen = (atOnce = false) => {
+            if (fillFrame) window.cancelAnimationFrame(fillFrame);
+            fillFrame = 0;
+            if (cancelled || searchActive) return;
+            const started = performance.now();
+            const count = shownTo - shownFrom + 1;
+            let outOfTime = false;
+            for (let step = 0; step < count; step += 1) {
+                const index = scrollDir < 0 ? shownTo - step : shownFrom + step;
+                if (!introProtect(index)) {
+                    introPlan.delete(index);
+                    openRow(index);
+                    const wasHidden = rows[index].style.visibility === 'hidden';
+                    let ready = stream.isCovered(index);
+                    if (!ready && !outOfTime) {
+                        ready = fillRow(index);
+                        outOfTime = !atOnce && performance.now() - started > FILL_BUDGET_MS;
+                    }
+                    if (ready) {
+                        const inTheWay = !!viewer && !rowStaysVisible(index);
+                        if (lateRows.delete(index) && wasHidden && !inTheWay) fadeIn(rows[index]);
+                        stream.show(index);
+                    } else {
+                        lateRows.add(index);
                     }
                 }
-                if (introEntering.has(index) && !rowIsEnteringFromLeft(index)) {
-                    introEntering.delete(index);
-                }
-                if (introEntering.has(index)) continue;
-                const live = pool
-                    .filter((slot) => slot.row === index && slotIsLive(slot))
-                    .sort((a, b) => a.x - b.x);
-                if (!live.length) {
-                    if (rowPending.has(index)) continue;
-                    warnRowRepair(index, 'empty', {
-                        detached: pool.filter((slot) => slot.row === index).length,
-                    });
-                    fillRowNow(index);
-                    continue;
-                }
-                fillRowLeft(index);
-                if (!introEntering.has(index)) fillRowRight(index);
             }
+            if (outOfTime && lateRows.size) {
+                fillFrame = window.requestAnimationFrame(() => {
+                    fillScreen();
+                    drift();
+                });
+            }
+        };
+
+        // Which rows wait above and below the screen: as many as the photos allow,
+        // most of them in the direction the page scrolls. The first ones to come
+        // are first in the order.
+        const waitingRows = () => {
+            const onScreen = shownTo - shownFrom + 1;
+            const perRow = photosPerRow();
+            const spare = STREAM_LIBRARY.length * PHOTOS_OUT - (onScreen + 2) * perRow;
+            const total = Math.max(1, Math.floor(spare / perRow));
+            const most = Math.ceil(onScreen * 1.5);
+            const roomAbove = Math.max(0, shownFrom - 1);
+            const behind = Math.min(
+                isAtRest() ? onScreen : ROWS_LEFT_BEHIND,
+                Math.floor(total * 0.35)
+            );
+            const down = scrollDir >= 0;
+            const above = down
+                ? Math.min(roomAbove, behind)
+                : Math.min(roomAbove, most, total - behind);
+            const below = down ? Math.min(most, total - above) : behind;
+            const from = Math.max(0, shownFrom - 1 - above);
+            const to = shownTo + 1 + below;
+            const upward = [];
+            const downward = [];
+            for (let index = shownFrom - 1; index >= from; index -= 1) upward.push(index);
+            for (let index = shownTo + 1; index <= to; index += 1) downward.push(index);
+            const [ahead, back] = down ? [downward, upward] : [upward, downward];
+            return {
+                from,
+                to,
+                order: [...ahead.slice(0, 1), ...back.slice(0, 1), ...ahead.slice(1), ...back.slice(1)],
+            };
+        };
+
+        // Does one small piece of work on the waiting rows. Gives false when there
+        // is nothing left to do, or no photo left to do it with.
+        const buildOne = () => {
+            const { from, to, order } = waitingRows();
+            const tooFar = stream.indexes().find((index) => (
+                (index < from || index > to) && !rowIsNeeded(index)
+            ));
+            if (tooFar !== undefined) {
+                stream.close(tooFar);
+                return true;
+            }
+            for (let i = 0; i < order.length; i += 1) {
+                const index = order[i];
+                if (!introProtect(index)) {
+                    openRow(index);
+                    const result = stream.grow(index);
+                    if (result === 'grew') return true;
+                    if (result === 'short') {
+                        photosShort = true;
+                        return false;
+                    }
+                }
+            }
+            return false;
+        };
+
+        const keepBuilding = () => {
+            if (buildFrame || buildTimer || cancelled) return;
+            if (isScrolling()) buildFrame = window.requestAnimationFrame(build);
+            else buildTimer = window.setTimeout(build, BUILD_PAUSE_MS);
+        };
+
+        function build() {
+            buildFrame = 0;
+            buildTimer = 0;
+            if (cancelled || !running || searchActive || gallerySearchFading) return;
+            if (photoIsMoving()) {
+                buildTimer = window.setTimeout(build, 120);
+                return;
+            }
+            // While photos are still coming in, the rows on the screen come first and
+            // a few photos are kept for them.
+            const kept = photosAcross();
+            if (loader.busy() && (lateRows.size || deck.count(isLoaded, kept) < kept)) {
+                photosShort = true;
+                return;
+            }
+            const started = performance.now();
+            const inABurst = isScrolling();
+            let more = buildOne();
+            while (more && inABurst && performance.now() - started < BUILD_BUDGET_MS) more = buildOne();
+            drift();
+            if (more) keepBuilding();
+        }
+
+        const rangeKey = (shown, near) => [shown.first, shown.last, near.first, near.last].join(':');
+
+        // Runs whenever a row comes on or goes off the screen. One that was on it
+        // gets new photos when it leaves; the ones nobody has seen yet are kept.
+        const mountRange = (atOnce = false) => {
+            const shown = visibleBounds();
+            const near = visibleBounds(ROW_LINGER_PX);
+            mountedRange = rangeKey(shown, near);
+            shownFrom = shown.first;
+            shownTo = shown.last;
+            growSection(shownTo + lookaheadRows());
+            stream.indexes().forEach((index) => {
+                if (index >= near.first && index <= near.last) return;
+                if (stream.isShown(index) && !rowIsNeeded(index)) stream.close(index);
+            });
+            lateRows.forEach((index) => {
+                if (index < shownFrom || index > shownTo) lateRows.delete(index);
+            });
+            fillScreen(atOnce);
+            drift();
+            keepBuilding();
+            loader.run();
+        };
+
+        const onPhotoLoaded = () => {
+            if (cancelled || searchActive) return;
+            if (lateRows.size && !fillFrame) {
+                fillFrame = window.requestAnimationFrame(() => {
+                    fillScreen();
+                    drift();
+                });
+            }
+            if (photosShort) {
+                photosShort = false;
+                keepBuilding();
+            }
+        };
+
+        // The photos in rows waiting off screen are out of the mix. While the page
+        // stays in one spot, those rows take turns getting new ones.
+        let waitingRowAt = 0;
+        const refreshWaitingRow = (now) => {
+            if (now - Math.max(waitingRowAt, lastScrollT) < WAITING_ROW_SECONDS * 1000) return;
+            waitingRowAt = now;
+            if (viewer || introSchedule.length || lateRows.size || buildTimer || buildFrame) return;
+            let oldest = null;
+            stream.indexes().forEach((index) => {
+                if (index >= shownFrom - 1 && index <= shownTo + 1) return;
+                if (rowIsNeeded(index)) return;
+                if (oldest === null || stream.madeAt(index) < stream.madeAt(oldest)) oldest = index;
+            });
+            if (oldest === null) return;
+            stream.close(oldest);
+            keepBuilding();
+        };
+
+        // Sideways only a couple of rows fit on a phone, and one that stays empty
+        // for a while looks broken. They come in together, one just after the other.
+        const startTogether = () => {
+            introTogether = true;
+            const each = INTRO_TOGETHER_SECONDS / introSchedule.length;
+            shuffle(introSchedule).forEach((item, order) => {
+                item.at = 0;
+                item.wait = (order + Math.random() * 0.6) * each;
             });
         };
 
-        const scheduleIntroRow = (index, at) => {
-            if (introPlan.has(index) || startedRows.has(index)) return;
-            introPlan.add(index);
-            introNextAt = Math.max(introNextAt, at + INTRO_MIN_GAP_SECONDS);
-            introSchedule.push({ index, at });
+        const planIntro = (indexes) => {
+            const schedule = introStartTimes(indexes).sort((a, b) => a.at - b.at);
+            // A row under a title comes in first, so the title is never alone.
+            const titled = schedule.find((item) => hasSection(item.index));
+            if (titled) [schedule[0].index, titled.index] = [titled.index, schedule[0].index];
+            schedule.forEach((item) => introPlan.add(item.index));
+            introSchedule.push(...schedule.sort((a, b) => a.at - b.at));
+            if (phoneIsSideways()) startTogether();
         };
 
-        const pumpIntro = (dt) => {
-            if (!introSchedule.length || !(dt > 0)) return;
-            introElapsed += dt;
-            while (introSchedule.length && introSchedule[0].at <= introElapsed) {
-                const item = introSchedule[0];
-                const { index } = item;
-                if (cancelled || !introPlan.has(index) || startedRows.has(index)) {
-                    introSchedule.shift();
-                    introPlan.delete(index);
-                    continue;
+        const startIntroRows = (now) => {
+            if (!introSchedule.length) return;
+            introElapsed += Math.min(0.25, Math.max(0, now - introLookedAt) / 1000);
+            introLookedAt = now;
+            const late = introElapsed - introSchedule[0].at > INTRO_LATE_SECONDS;
+            const needed = INTRO_PHOTOS * (introTogether ? introSchedule.length : 1);
+            const enough = late || (
+                deck.count(isLoaded, needed) >= needed
+                && deck.count(isLoaded, INTRO_PHOTOS, 0) >= INTRO_PHOTOS
+            );
+            do {
+                const { index, at, wait = 0 } = introSchedule[0];
+                if (at > introElapsed) break;
+                // Once the page has scrolled, a row is filled like any other.
+                if (introProtect(index)) {
+                    if (!enough) break;
+                    openRow(index);
+                    if (!stream.enter(index, wait * baseSpeed)) break;
+                    markIntroPlayed();
+                    const next = introSchedule[1];
+                    if (next && !introTogether) {
+                        next.at = Math.max(next.at, introElapsed + INTRO_MIN_GAP_SECONDS);
+                    }
                 }
-                if (!rows[index]) break;
+                introPlan.delete(index);
                 introSchedule.shift();
-                startRow(index, 'enter-left');
-            }
+            } while (introTogether && introSchedule.length);
+            drift();
         };
 
         const outlineFor = (slot) => {
@@ -4679,152 +3227,88 @@ function Clothing() {
             return frameBorderForWidth(slot.width, aspect, photoHasDescription(slot.spec));
         };
 
-        const slotUnderPointer = () => {
-            if (searchActive) cacheStreamOrigin();
-            const hoverPool = activePool();
-            for (let i = hoverPool.length - 1; i >= 0; i -= 1) {
-                const slot = hoverPool[i];
-                if (!slot.spec) continue;
-                if (slot.frozen && !slot.search) continue;
-                if (!slotHasLoadedPhoto(slot)) continue;
-                if (slot.el.style.pointerEvents === 'none') continue;
-                if (slot.el.style.opacity === '0' || slot.paintedOpacity === 0) continue;
-                if (
-                    viewer
-                    && !viewer.handedOff
-                    && (!rowStaysVisible(slot.row) || (slot === viewer.slot && !viewer.tileGone))
-                ) continue;
-                let width;
-                let height;
-                let left;
-                let top;
-                if (slot.search) {
+        const rowUnderPointer = () => {
+            for (let index = shownFrom; index <= shownTo; index += 1) {
+                const top = rowTopInView(index);
+                if (pointerY >= top && pointerY < top + itemHeight) return index;
+            }
+            return -1;
+        };
+
+        const resultUnderPointer = () => {
+            for (let i = searchPool.length - 1; i >= 0; i -= 1) {
+                const slot = searchPool[i];
+                if (slot.paintedOpacity !== 0 && slot.el.style.opacity !== '0' && slotHasLoadedPhoto(slot)) {
                     // Rows slide while search bands open and close.
                     const box = slot.el.getBoundingClientRect();
-                    ({ width, height, left, top } = box);
-                } else {
-                    const scale = slot.scale || 1;
-                    width = slot.width * scale;
-                    height = itemHeight * scale;
-                    left = viewOriginX + slot.x + (slot.width - width) / 2;
-                    top = rowTopInView(slot.row) + (itemHeight - height) / 2;
-                }
-                if (
-                    pointerX >= left
-                    && pointerX < left + width
-                    && pointerY >= top
-                    && pointerY < top + height
-                ) {
-                    return slot;
+                    if (
+                        pointerX >= box.left
+                        && pointerX < box.right
+                        && pointerY >= box.top
+                        && pointerY < box.bottom
+                    ) return slot;
                 }
             }
             return null;
         };
 
-        // The label is a child of the tile, so it rides the tile's transform
-        // instead of needing its own work on every frame.
-        const ensureLabel = (slot) => {
-            if (!slot.labelEl) {
-                const label = document.createElement('span');
-                label.className = 'stream-label';
-                label.setAttribute('aria-hidden', 'true');
-                const title = document.createElement('i');
-                title.className = 'stream-label-title';
-                const year = document.createElement('span');
-                year.className = 'stream-label-year';
-                label.append(title, year);
-                // Faded out, a title no longer has to be kept in its place.
-                label.addEventListener('transitionend', () => {
-                    if (hoverSlot !== slot) dropLabelHold(slot);
-                });
-                slot.labelEl = label;
-                slot.labelTitleEl = title;
-                slot.labelYearEl = year;
-            }
-            if (slot.labelEl.parentNode !== slot.el) slot.el.appendChild(slot.labelEl);
-            return slot.labelEl;
+        const slotUnderPointer = () => {
+            cacheStreamOrigin();
+            if (searchActive) return resultUnderPointer();
+            const index = rowUnderPointer();
+            if (index < 0) return null;
+            const slot = stream.tileAt(index, pointerX - viewOriginX);
+            if (!slot || slot.paintedOpacity === 0) return null;
+            if (
+                viewer
+                && !viewer.handedOff
+                && (!rowStaysVisible(index) || (slot === viewer.slot && !viewer.tileGone))
+            ) return null;
+            return slot;
         };
 
-        const dropLabelHold = (slot) => {
-            if (!slot.labelHold) return;
-            slot.labelHold.animation.cancel();
-            slot.labelHold = null;
-        };
+        const hover = createPhotoHover({
+            stream,
+            rowOfResult: (slot) => searchRows[slot.row],
+            outlineOf: outlineFor,
+            titleOf: (slot) => photoLabelFor(slot.spec),
+            edges: () => ({
+                left: notch ? LABEL_NOTCH_PAD_PX : LABEL_EDGE_PAD_PX,
+                right: viewportWidth - LABEL_EDGE_PAD_PX,
+            }),
+        });
 
-        // Where its photo would carry a title off the screen, the title stands
-        // still and the photo moves on above it. The browser runs both moves on
-        // the same clock, so a title that stands still doesn't tremble.
-        const alignLabel = (slot) => {
-            const label = slot.labelEl;
-            if (!label || !(slot.labelWidth > 0)) return;
-            const first = notch ? LABEL_NOTCH_PAD_PX : LABEL_EDGE_PAD_PX;
-            const last = Math.max(first, viewportWidth - LABEL_EDGE_PAD_PX - slot.labelWidth);
-            const shiftAt = (x) => Math.min(last, Math.max(first, x)) - x;
-            const { glide, labelHold: hold } = slot;
-            if (!glide) {
-                dropLabelHold(slot);
-                const shift = shiftAt(slot.x);
-                label.style.transform = shift ? `translateX(${shift}px)` : '';
-                return;
-            }
-            if (hold && hold.glide === glide && hold.first === first && hold.last === last) return;
-            dropLabelHold(slot);
-            label.style.transform = '';
-            const from = glide.fromX;
-            const to = from + glide.speed * GLIDE_SECONDS;
-            const animation = label.animate(
-                [from, first, last, to].filter((x) => x >= from && x <= to).map((x) => ({
-                    transform: `translateX(${shiftAt(x)}px)`,
-                    offset: (x - from) / (to - from),
-                })),
-                { duration: GLIDE_SECONDS * 1000, fill: 'both' }
-            );
-            animation.startTime = glide.animation.startTime;
-            slot.labelHold = { animation, glide, first, last };
-        };
-
-        // Written when the hover starts, so a recycled tile can never show the
-        // title of the photo it used to hold.
-        const syncLabel = (slot) => {
-            const info = photoLabelFor(slot.spec);
-            if (!info && !slot.labelEl) return;
-            const label = ensureLabel(slot);
-            slot.labelTitleEl.textContent = info ? info.title : '';
-            slot.labelYearEl.textContent = info && info.year ? `, ${info.year}` : '';
-            slot.labelWidth = info ? label.offsetWidth : 0;
-            slot.labelHeight = info ? label.offsetHeight : 0;
-            dropLabelHold(slot);
-            alignLabel(slot);
+        const dropHover = (atOnce = false) => {
+            if (hoverSlot) marks.drop(hoverSlot, atOnce);
+            hoverSlot = null;
+            hover.hide(atOnce);
         };
 
         const syncHover = (force = false) => {
             if (!fineHover) return;
-            if (searchActive && window.innerWidth < MOBILE_BREAKPOINT_PX) {
-                if (hoverSlot) {
-                    hoverSlot.el.classList.remove('is-hovered');
-                    hoverSlot = null;
-                }
-                return;
-            }
-            if (viewer && viewer.phase !== 'open' && !viewer.handedOff) {
-                if (hoverSlot) {
-                    hoverSlot.el.classList.remove('is-hovered');
-                    hoverSlot = null;
-                }
+            const phoneSearch = searchActive && window.innerWidth < MOBILE_BREAKPOINT_PX;
+            if (phoneSearch || (viewer && viewer.phase !== 'open' && !viewer.handedOff)) {
+                if (hoverSlot) dropHover();
                 return;
             }
             if (!force && !pointerInside && !hoverSlot) return;
             const slot = (force || pointerInside) ? slotUnderPointer() : null;
-            if (slot === hoverSlot) {
-                if (hoverSlot) alignLabel(hoverSlot);
-                return;
-            }
-            if (hoverSlot) hoverSlot.el.classList.remove('is-hovered');
+            if (slot === hoverSlot) return;
+            if (hoverSlot) dropHover();
+            const scrolling = performance.now() - lastScrollT < HOVER_AFTER_SCROLL_MS;
+            if (!slot || (scrolling && !searchActive)) return;
             hoverSlot = slot;
-            if (!slot) return;
-            slot.el.style.setProperty('--stream-outline', `${outlineFor(slot)}px`);
-            syncLabel(slot);
-            slot.el.classList.add('is-hovered');
+            hover.show(slot);
+            marks.lift(slot, outlineFor(slot), stream);
+        };
+
+        // Set when the mouse moves, until it has come to rest somewhere.
+        let pointerMovedAt = 0;
+        const loadWhereMouseRests = (now) => {
+            if (!pointerMovedAt || now - pointerMovedAt < LARGE_REST_MS) return;
+            if (now - lastScrollT < LARGE_AFTER_SCROLL_MS) return;
+            pointerMovedAt = 0;
+            if (hoverSlot && !viewer) scheduleLarge(hoverSlot.spec, 'hover');
         };
 
         const onHoverPointerMove = (event) => {
@@ -4835,11 +3319,14 @@ function Clothing() {
             pointerX = event.clientX;
             pointerY = event.clientY;
             pointerInside = true;
+            pointerMovedAt = performance.now();
+            play();
         };
 
         const onHoverPointerOut = (event) => {
             if (event.relatedTarget) return;
             pointerInside = false;
+            pointerMovedAt = 0;
         };
 
         if (fineHover) {
@@ -4847,183 +3334,113 @@ function Clothing() {
             window.addEventListener('pointerout', onHoverPointerOut);
         }
 
-        const warnEmptyVisibleTiles = () => {
-            const viewTop = 0;
-            const viewBottom = viewHeight();
-            pool.forEach((slot) => {
-                if (slot.frozen || slotIsHeld(slot)) return;
-                const top = rowTopInView(slot.row);
-                const onScreen =
-                    slot.x + slot.width > 0 &&
-                    slot.x < viewportWidth &&
-                    top + itemHeight > viewTop &&
-                    top < viewBottom;
-                if (!onScreen) return;
-                if (sourceBandHidden(slot)) return;
-                if (slotHasLoadedPhoto(slot) && slot.paintedOpacity !== 0) return;
-                if (slot._emptyWarned) return;
-                slot._emptyWarned = true;
-                console.warn('Visible tile has no loaded photo', {
-                    row: slot.row,
-                    x: Math.round(slot.x),
-                    src: slot.spec && slot.spec.src,
-                    hasImg: !!(slot.spec && slot.spec.img),
-                    attached: !!(slot.spec && slot.spec.img && slot.spec.img.parentNode === slot.el),
-                    opacity: slot.el.style.opacity,
-                });
-            });
-        };
-
-        // Puts every photo down where it is, for a pause or a search.
-        const restGlides = () => {
-            if (!gliding) return;
-            gliding = false;
-            pool.forEach((slot) => {
-                if (slot.glide) paint(slot);
-            });
-        };
-
-        // The photos in rows waiting off screen are out of the mix. While the page
-        // stays in one spot, those rows take turns getting new ones.
-        let waitingRowAt = 0;
-        let waitingTurn = 0;
-        const refreshWaitingRow = (now) => {
-            if (now - Math.max(waitingRowAt, lastScrollT) < WAITING_ROW_SECONDS * 1000) return;
-            waitingRowAt = now;
-            if (viewer || searchActive || introPlan.size || introEntering.size) return;
-            const waiting = [];
-            for (let index = 0; index < rows.length; index += 1) {
-                if (rows[index] && !rowDrifts(index) && !rowPending.has(index)) waiting.push(index);
+        let tendedAt = 0;
+        const tendRows = (now) => {
+            if (CAN_GLIDE && now - tendedAt < LOOK_IN_MS * 0.9) return;
+            tendedAt = now;
+            if (!stream.tend(photoIsMoving() ? 0 : 1)) photosShort = true;
+            if (lateRows.size && !fillFrame) {
+                fillScreen();
+                drift();
             }
-            if (!waiting.length || readyPoolCount() <= 2 * photosPerRow()) return;
-            waitingTurn = (waitingTurn + 1) % waiting.length;
-            const index = waiting[waitingTurn];
-            removeRow(index);
-            ensureRow(index);
+            if (restedAfter !== lastScrollT && isAtRest()) {
+                restedAfter = lastScrollT;
+                keepBuilding();
+            }
+            refreshWaitingRow(now);
         };
 
-        const tick = (now) => {
+        // An opened photo that has arrived and stands still needs no frames.
+        const viewerNeedsFrames = () => (
+            !!viewer && !(
+                viewer.phase === 'open'
+                && viewer.settled
+                && !viewer.departures.length
+                && (viewer.largeShown || !viewer.largeReady)
+            )
+        );
+
+        const needsFrames = () => (
+            viewerNeedsFrames()
+            || closingBands.length > 0
+            || (searchActive && fineHover)
+            || (!CAN_GLIDE && !reducedMotion)
+        );
+
+        const lookInAgain = () => {
+            if (!running || rafId || lookInTimer) return;
+            if (needsFrames()) {
+                rafId = window.requestAnimationFrame(step);
+                return;
+            }
+            let wait = LOOK_IN_MS;
+            if (fineHover && pointerInside) {
+                // Right when the next photo slides under the mouse.
+                const index = rowUnderPointer();
+                if (index >= 0) {
+                    wait = Math.min(wait, stream.nextEdgeIn(index, pointerX - viewOriginX));
+                }
+            }
+            lookInTimer = window.setTimeout(() => {
+                lookInTimer = 0;
+                if (running && !rafId) rafId = window.requestAnimationFrame(step);
+            }, wait);
+        };
+
+        function step(now) {
+            rafId = 0;
             if (!running) return;
-            positionWriter = 'tick';
-            const sinceLast = lastTime ? (now - lastTime) / 1000 : 0;
-            const dt = Math.min(MAX_FRAME_SECONDS, sinceLast);
-            lastTime = now;
-            const holdGalleryDrift = gallerySearchFrozen;
-            const closing = viewer && viewer.phase === 'closing';
             try {
                 advanceBandCloses(now);
                 if (galleryBands.length && (!bandSyncAt || now - bandSyncAt > 500)) {
                     bandSyncAt = now;
                     syncBandLarges();
                 }
-                if (!holdGalleryDrift && !gallerySearchFading) pumpIntro(dt);
-                if (!closing && !holdGalleryDrift) purgeDeadSlots();
-
-                const motionScale = reducedMotion ? REDUCED_MOTION_SPEED_SCALE : 1;
-                const drifting = motionScale > 0 && dt > 0 && !holdGalleryDrift;
-                if (!motionScale || holdGalleryDrift) restGlides();
-                if (drifting) {
-                    if (
-                        searchReturnFadeAt
-                        && process.env.NODE_ENV !== 'production'
-                    ) {
-                        console.info('[search-return]', {
-                            driftAfterMs: Math.round((now - searchReturnFadeAt) * 10) / 10,
-                        });
-                        searchReturnFadeAt = 0;
-                    }
-                    // A gliding row moved on for the whole time since the last frame.
-                    const glideDt = sinceLast < GLIDE_CATCH_UP_SECONDS ? sinceLast : dt;
-                    const wasGliding = gliding;
-                    const wasFrom = driftFrom;
-                    const wasTo = driftTo;
-                    const bounds = visibleBounds();
-                    driftFrom = bounds.first - 1;
-                    driftTo = bounds.last + 1;
-                    timelineShift = CAN_GLIDE ? document.timeline.currentTime - now : 0;
-                    gliding = CAN_GLIDE;
-                    glideScale = motionScale;
-                    for (let i = 0; i < pool.length; i += 1) {
-                        const slot = pool[i];
-                        if (slot.frozen || !rowDrifts(slot.row)) {
-                            if (slot.glide) paint(slot);
-                            continue;
-                        }
-                        const moved = wasGliding && rowDrifts(slot.row, wasFrom, wasTo) ? glideDt : dt;
-                        slot.x += slot.speed * motionScale * moved;
-                        if (SWAY_SPEED) slot.swayPhase += SWAY_SPEED * dt;
-                        if (
-                            slot.x > viewportWidth
-                            && viewer
-                            && viewer.phase === 'closing'
-                            && slotIsHeld(slot)
-                            && !viewer.closeExitRight
-                        ) {
-                            paint(slot);
-                            continue;
-                        }
-                        if (!closing && !gallerySearchFading && !leftFillPaused) {
-                            ensureReadyBeforeVisible(slot);
-                        }
-                        paint(slot);
-                    }
-                    retireExitedTiles();
-                    coverLiveRows(bounds);
-                    refreshWaitingRow(now);
-                    pinSearchFadeSweep(now);
-                } else if (viewer) {
-                    paint(viewer.slot);
+                if (!searchActive && !gallerySearchFading) {
+                    startIntroRows(now);
+                    tendRows(now);
                 }
-
-                advanceViewer(now, dt);
-                sampleCloseProbe(now);
-                if (!holdGalleryDrift && !gallerySearchFading) sampleRowSyncProbe(now);
-                if (fineHover && (!closing || viewer.handedOff) && !searchBandScroll) syncHover();
-                if (!closing && !holdGalleryDrift && !gallerySearchFading && process.env.NODE_ENV !== 'production') {
-                    warnEmptyVisibleTiles();
-                    warnOnScreenDuplicates();
-                    sampleSearchGapWatch(now);
-                }
-                if (!closing && readyPoolCount() < readyPoolMin()) pumpSmalls();
+                advanceViewer(now);
+                const closing = viewer && viewer.phase === 'closing' && !viewer.handedOff;
+                if (fineHover && !closing && !searchBandScroll) syncHover();
+                loadWhereMouseRests(now);
+                loader.run();
             } catch (err) {
                 if (process.env.NODE_ENV !== 'production') {
-                    console.error('[stream-tick]', err);
+                    console.error('[photo-rows]', err);
                 }
             }
-
-            if (running) rafId = requestAnimationFrame(tick);
-        };
+            lookInAgain();
+        }
 
         const play = () => {
-            if (!inView) return;
-            if (!pool.length && !viewer && !introSchedule.length) return;
-            if (reducedMotion && REDUCED_MOTION_SPEED_SCALE === 0 && !viewer) return;
-            if (running && rafId) return;
-            running = true;
-            if (!rafId) lastTime = 0;
-            rafId = requestAnimationFrame(tick);
+            if (!inView || cancelled || document.hidden) return;
+            if (!running) {
+                running = true;
+                introLookedAt = performance.now();
+                drift();
+                keepBuilding();
+            }
+            if (lookInTimer) window.clearTimeout(lookInTimer);
+            lookInTimer = 0;
+            if (!rafId) rafId = window.requestAnimationFrame(step);
         };
 
         const pause = () => {
-            restGlides();
             running = false;
-            lastTime = 0;
-            if (rafId) cancelAnimationFrame(rafId);
+            stream.rest();
+            [rafId, fillFrame, buildFrame].forEach((id) => window.cancelAnimationFrame(id));
+            [lookInTimer, buildTimer].forEach((id) => window.clearTimeout(id));
             rafId = 0;
+            fillFrame = 0;
+            buildFrame = 0;
+            lookInTimer = 0;
+            buildTimer = 0;
         };
 
         const syncPlayback = () => {
-            const motionFrozen = reducedMotion && REDUCED_MOTION_SPEED_SCALE === 0;
-            const introPending = introSchedule.length > 0;
-            if (inView && (viewer || introPending || searchActive || (pool.length && !motionFrozen))) {
-                play();
-            } else {
-                pause();
-            }
-        };
-
-        const clearIntroSchedule = () => {
-            introSchedule.length = 0;
+            if (inView && !document.hidden) play();
+            else pause();
         };
 
         const waitMs = (ms) => new Promise((resolve) => {
@@ -5036,26 +3453,8 @@ function Clothing() {
             return Math.round(Math.max(0, Math.min(1, x / span)) * travel);
         };
 
-        // The fade-out is a line moving left to right. Opacity follows where the
-        // tile is now, not where it was when Enter was pressed. Anything the
-        // line has passed, and anything created after Enter, is fully transparent.
-        const pinSearchFadeSweep = (now) => {
-            if (!gallerySearchFading || !searchFadeOutStartedAt) return;
-            const elapsed = now - searchFadeOutStartedAt;
-            pool.forEach((slot) => {
-                if (!slot?.el || slot.search) return;
-                const screenX = slot.el.getBoundingClientRect().left;
-                const delay = wipeDelayForX(screenX);
-                let opacity = 1;
-                if (slot.fadeOutBorn || elapsed >= delay + SEARCH_FADE_MS) opacity = 0;
-                else if (elapsed > delay) opacity = 1 - (elapsed - delay) / SEARCH_FADE_MS;
-                const text = opacity <= 0 ? '0' : opacity >= 1 ? '1' : String(opacity);
-                if (slot.el.style.transition !== 'none') slot.el.style.transition = 'none';
-                if (slot.el.style.opacity !== text) slot.el.style.opacity = text;
-                slot.paintedOpacity = opacity;
-            });
-        };
-
+        // A line moves over the page from left to right, and each photo fades when
+        // the line gets to it.
         const wipeElements = (els, toVisible) => {
             const nodes = (els || []).filter(Boolean);
             if (!nodes.length) return Promise.resolve();
@@ -5080,21 +3479,12 @@ function Clothing() {
             return waitMs(SEARCH_WIPE_MS);
         };
 
-        const visibleGalleryEls = (includeHidden = false) => {
-            const out = [];
-            pool.forEach((slot) => {
-                if (!slot?.el || !slotIsLive(slot)) return;
-                if (
-                    !includeHidden
-                    && (slot.el.style.opacity === '0' || slot.paintedOpacity === 0)
-                ) return;
-                const box = slot.el.getBoundingClientRect();
-                if (box.right < 0 || box.left > window.innerWidth) return;
-                if (box.bottom < 0 || box.top > viewHeight()) return;
-                out.push(slot.el);
-            });
-            return out;
-        };
+        // The photos in the rows on the screen, also those about to come in.
+        const visibleGalleryEls = () => pool
+            .filter((slot) => (
+                slot.row >= shownFrom && slot.row <= shownTo && slot.x < viewportWidth
+            ))
+            .map((slot) => slot.el);
 
         const setSearchStatus = (query, count) => {
             if (!searchStatus) return;
@@ -5116,10 +3506,7 @@ function Clothing() {
         };
 
         const destroySearchBoard = () => {
-            if (hoverSlot && hoverSlot.search) {
-                hoverSlot.el.classList.remove('is-hovered');
-                hoverSlot = null;
-            }
+            if (hoverSlot && hoverSlot.search) dropHover(true);
             searchPool.forEach((slot) => {
                 if (slot.reveal) {
                     slot.reveal.clear({
@@ -5149,10 +3536,8 @@ function Clothing() {
         const hideGalleryForSearch = () => {
             if (!searchActive) storedSectionHeight = section.style.height;
             gallerySearchFading = false;
-            pool.forEach((slot) => {
-                slot.fadeOutBorn = false;
-            });
-            gallerySearchFrozen = true;
+            if (hoverSlot) dropHover(true);
+            stream.rest();
             searchActive = true;
             inView = true;
             section.classList.add('is-search-hidden');
@@ -5160,21 +3545,6 @@ function Clothing() {
             section.style.pointerEvents = 'none';
             section.setAttribute('aria-hidden', 'true');
             section.style.height = '0px';
-        };
-
-        const syncMobileTileSize = () => {
-            if (window.innerWidth >= MOBILE_BREAKPOINT_PX) return;
-            pool.forEach((slot) => {
-                if (!slot?.el || slot.search) return;
-                const nextW = itemHeight * (slot.aspectRatio || 1);
-                const scale = slot.width > 0 ? nextW / slot.width : 1;
-                slot.x *= scale;
-                slot.width = nextW;
-                slot.speed = speedFor(slot.id);
-                slot.el.style.width = `${nextW}px`;
-                slot.el.style.height = `${itemHeight}px`;
-                paint(slot);
-            });
         };
 
         const restoreGalleryAfterSearch = () => {
@@ -5187,85 +3557,8 @@ function Clothing() {
             section.removeAttribute('aria-hidden');
             applyHeaderRowGap();
             applyLayoutMetrics();
-            syncMobileTileSize();
+            fitStream();
             cacheStreamOrigin();
-        };
-
-        const beginSearchGapWatch = () => {
-            if (process.env.NODE_ENV === 'production') return;
-            searchGapWatchUntil = performance.now() + 20000;
-            searchGapLastSample = 0;
-        };
-
-        const coverageReport = () => {
-            const { first, last } = visibleBounds();
-            const limit = itemGap + 2;
-            const report = {
-                fail: false,
-                worstGap: 0,
-                viewportWidth,
-                running,
-                hidden: document.hidden,
-                holdMotion,
-                gallerySearchFrozen,
-                frozenSlots: pool.filter((slot) => slot.frozen).length,
-                rows: [],
-            };
-            for (let index = first; index <= last; index += 1) {
-                const live = pool
-                    .filter((slot) => slot.row === index && slotIsLive(slot))
-                    .sort((a, b) => a.x - b.x);
-                if (!live.length) {
-                    report.fail = true;
-                    report.worstGap = Math.max(report.worstGap, viewportWidth);
-                    report.rows.push({ row: index, empty: true, gap: viewportWidth });
-                    continue;
-                }
-                const leftEdge = live[0].x;
-                const rightEdge = live[live.length - 1].x + live[live.length - 1].width;
-                let gap = 0;
-                for (let i = 1; i < live.length; i += 1) {
-                    gap = Math.max(
-                        gap,
-                        live[i].x - (live[i - 1].x + live[i - 1].width)
-                    );
-                }
-                const leftHole = Math.max(0, leftEdge);
-                const rightHole = Math.max(0, viewportWidth - rightEdge);
-                const worst = Math.max(gap, leftHole, rightHole);
-                const fail = leftEdge > 0 || rightEdge < viewportWidth || gap > limit;
-                report.worstGap = Math.max(report.worstGap, worst);
-                if (fail) report.fail = true;
-                report.rows.push({
-                    row: index,
-                    leftEdge: Math.round(leftEdge * 10) / 10,
-                    rightEdge: Math.round(rightEdge * 10) / 10,
-                    gap: Math.round(gap * 10) / 10,
-                    fail,
-                });
-            }
-            return report;
-        };
-        if (process.env.NODE_ENV !== 'production') {
-            window.__galleryCoverage = coverageReport;
-        }
-
-        const sampleSearchGapWatch = (now) => {
-            if (process.env.NODE_ENV === 'production') return;
-            if (!searchGapWatchUntil) return;
-            if (now > searchGapWatchUntil) {
-                searchGapWatchUntil = 0;
-                return;
-            }
-            if (searchGapLastSample && now - searchGapLastSample < 500) return;
-            searchGapLastSample = now;
-            const report = coverageReport();
-            if (!report.fail) return;
-            console.warn('[search-gap]', {
-                worstGap: Math.round(report.worstGap),
-                available: bagAvailableCount(),
-                rows: report.rows.filter((row) => row.fail),
-            });
         };
 
         const searchInsetPx = () => itemGap;
@@ -5499,7 +3792,8 @@ function Clothing() {
             if (window.innerWidth >= MOBILE_BREAKPOINT_PX || !frameEl) return;
             cancelMobileOpenScroll();
             const gap = Math.max(0, gapAbove || 0);
-            const wantedTop = () => chromeBottomPx() + gap;
+            // 2 px less, so that no sliver of the row above shows under the header.
+            const wantedTop = () => chromeBottomPx() + gap - 2;
             const frameTop = frameEl.getBoundingClientRect().top;
             const delta = frameTop - wantedTop();
             if (Math.abs(delta) <= 1) return;
@@ -5597,6 +3891,9 @@ function Clothing() {
                 linkWrap.append(anchor);
             });
             linkWrap.hidden = !linkWrap.childNodes.length;
+            const cart = createCartMark('is-under', () => [title, year, detailEl, text, linkWrap]);
+            cart.setPhoto(slot.spec, info?.title);
+            copy.append(cart.el);
             slot.copyInner = inner;
             slot.copyTitle = title;
             slot.copyYear = year;
@@ -5729,6 +4026,7 @@ function Clothing() {
 
         const placeAllGalleryRows = (slideMs, slideEase) => {
             if (slideMs != null) {
+                rowsSlideUntil = performance.now() + slideMs;
                 section.style.setProperty('--band-slide-ms', `${slideMs}ms`);
                 section.style.setProperty('--band-slide-ease', slideEase || 'ease');
             }
@@ -5929,7 +4227,7 @@ function Clothing() {
                     abortOtherLarges(band.spec.srcFull);
                     loadLarge(band.spec, { priority: 'high', reason: 'open' }).then((image) => {
                         band.largeLoading = false;
-                        if (!cancelled) pumpSmalls();
+                        if (!cancelled) loader.run();
                         if (!image || !galleryBands.includes(band) || band.closing) return;
                         const box = band.el.getBoundingClientRect();
                         const stillNear = box.bottom > -viewHeight() && box.top < viewHeight() * 2;
@@ -6095,7 +4393,10 @@ function Clothing() {
             img.draggable = false;
             img.loading = index < 16 ? 'eager' : 'lazy';
             img.decoding = 'async';
-            img.src = pos.hit.item.src;
+            img.src = encodeURI(pos.hit.item.src);
+            img.addEventListener('error', () => {
+                img.src = encodeURI(pos.hit.item.srcSmall);
+            }, { once: true });
             el.append(img);
             rowEl.append(el);
             const spec = {
@@ -6117,7 +4418,7 @@ function Clothing() {
                 hit: pos.hit,
                 spec,
             };
-            bindItem(slot);
+            bindSearchTile(slot);
             photoZoom.watch(el);
             slot.photoH = pos.photoH || itemHeight;
             slot.searchBorder = pos.border || 0;
@@ -6245,10 +4546,7 @@ function Clothing() {
                 syncSearchBoardHeight(usedRows, false);
             }
             cacheStreamOrigin();
-            if (hoverSlot && hoverSlot.search) {
-                hoverSlot.el.style.setProperty('--stream-outline', `${outlineFor(hoverSlot)}px`);
-                syncLabel(hoverSlot);
-            }
+            if (hoverSlot && hoverSlot.search) dropHover(true);
             if (fineHover) syncHover();
         };
 
@@ -6328,15 +4626,6 @@ function Clothing() {
                     left: Math.max(8, frameLeft - GALLERY_PANEL_GAP_PX - maxWidth),
                     width: maxWidth,
                 };
-            }
-            // Move the group left so the × fits beside the frame, if there is room.
-            const closeShortfall = frameLeft + totalW + CLOSE_BUTTON_GAP_PX + CLOSE_BUTTON_PX + 8 - boardW;
-            if (closeShortfall > 0) {
-                const groupLeft = hasDesc ? panelBox.left : frameLeft;
-                const shift = Math.max(0, Math.min(closeShortfall, groupLeft - 8));
-                frameLeft -= shift;
-                if (hasDesc) panelBox.left -= shift;
-                else panelBox.maxWidth = Math.max(80, frameLeft - GALLERY_PANEL_GAP_PX - 8);
             }
             return { boardW, border, photoW, photoH, totalW, totalH, frameLeft, panel: panelBox };
         };
@@ -6469,15 +4758,11 @@ function Clothing() {
                 panelEl.style.width = `${Math.round(width) + PANEL_INK_PAD_PX}px`;
                 panelEl.style.left = `${Math.round(left)}px`;
             }
-            const right = geo.frameLeft + geo.totalW;
-            let closeX = right + CLOSE_BUTTON_GAP_PX;
-            let closeY = 0;
-            if (closeX + CLOSE_BUTTON_PX > geo.boardW - 8) {
-                closeX = right - geo.border - CLOSE_BUTTON_PX - 6;
-                closeY = geo.border + 6;
+            band.cartEl.style.left = `${Math.round(Math.max(8, geo.frameLeft - CART_GAP_PX - CART_MARK_PX))}px`;
+            band.cartEl.style.top = `${Math.round(geo.totalH - CART_MARK_PX)}px`;
+            if (parts) {
+                parts.el.style.height = `${heightAboveCart(geo.totalH, parts.inner.offsetHeight)}px`;
             }
-            band.closeEl.style.left = `${Math.round(closeX)}px`;
-            band.closeEl.style.top = `${Math.round(closeY)}px`;
         };
 
         // Transform that puts the band photo over its tile in the row.
@@ -6693,7 +4978,7 @@ function Clothing() {
             clearSearchBandTimers(band);
             band.closing = true;
             band.slot.el.setAttribute('aria-expanded', 'false');
-            band.closeEl.classList.remove('is-visible');
+            band.cartEl.classList.remove('is-visible');
             const parts = band.panel;
             const fadeText = !!parts && !reducedMotion;
             if (parts) {
@@ -6746,13 +5031,10 @@ function Clothing() {
             large.draggable = false;
             large.style.transition = `opacity ${LARGE_CROSSFADE_MS}ms ease`;
             photoEl.append(small, large);
-            const closeEl = document.createElement('button');
-            closeEl.type = 'button';
-            closeEl.className = 'stream-close stream-band-close';
-            closeEl.setAttribute('aria-label', 'Close');
-            closeEl.textContent = '×';
             const panelParts = buildSearchBandPanel(slot.spec);
-            bandEl.append(photoEl, closeEl);
+            const cart = createCartMark('is-in-band', () => (panelParts ? panelParts.fields() : []));
+            cart.setPhoto(slot.spec, photoLabelFor(slot.spec)?.title);
+            bandEl.append(photoEl, cart.el);
             if (panelParts) bandEl.append(panelParts.el);
             const band = {
                 slot,
@@ -6761,7 +5043,7 @@ function Clothing() {
                 el: bandEl,
                 photoEl,
                 largeEl: large,
-                closeEl,
+                cartEl: cart.el,
                 panel: panelParts,
                 geo,
                 height: geo.totalH,
@@ -6773,10 +5055,7 @@ function Clothing() {
             searchBoard.append(bandEl);
             applySearchBandGeometry(band);
             searchBands.push(band);
-            if (hoverSlot === slot) {
-                slot.el.classList.remove('is-hovered');
-                hoverSlot = null;
-            }
+            if (hoverSlot === slot) dropHover(true);
             slot.paintedOpacity = 0;
             slot.el.style.opacity = '0';
             slot.el.setAttribute('aria-expanded', 'true');
@@ -6791,10 +5070,6 @@ function Clothing() {
             layoutSearchRows();
             syncSearchBoardHeight(searchRows.length, false);
             photoEl.addEventListener('click', (event) => {
-                event.stopPropagation();
-                closeSearchBand(band);
-            });
-            closeEl.addEventListener('click', (event) => {
                 event.stopPropagation();
                 closeSearchBand(band);
             });
@@ -6821,7 +5096,7 @@ function Clothing() {
             loadSearchBandLarge(band);
             const showText = () => {
                 if (band.closing) return;
-                band.closeEl.classList.add('is-visible');
+                band.cartEl.classList.add('is-visible');
                 if (!band.panel) return;
                 band.panel.el.classList.remove('is-leaving');
                 band.panel.el.style.transition = 'none';
@@ -6871,91 +5146,26 @@ function Clothing() {
             return false;
         };
 
-        const coverRowForSearchReturn = (rowIndex) => {
-            introEntering.delete(rowIndex);
-            introPlan.delete(rowIndex);
-            if (!holdMotion) {
-                pool.forEach((slot) => {
-                    if (slot.row === rowIndex && slot.frozen) slot.frozen = false;
-                });
-            }
-            if (!rows[rowIndex]) ensureRow(rowIndex);
-            const live = pool.filter((slot) => slot.row === rowIndex && slotIsLive(slot));
-            if (!live.length) {
-                fillRowNow(rowIndex);
-                return;
-            }
-            fillRowLeft(rowIndex);
-            fillRowRight(rowIndex);
-        };
-
-        const prepareGalleryReturn = () => {
-            if (!holdMotion) {
-                pool.forEach((slot) => {
-                    if (slot.frozen) slot.frozen = false;
-                });
-            }
+        // Back from a search: the rows fill up and drift on, and then their photos
+        // come back into view from left to right.
+        const returnToGallery = () => {
             layoutHeld = false;
-            layoutHeldUntil = 0;
             gallerySearchFading = false;
-            leftFillPaused = false;
-            searchFadeOutStartedAt = 0;
-            pool.forEach((slot) => {
-                slot.fadeOutBorn = false;
-            });
-            const { first, last } = visibleBounds();
-            if (`${first}:${last}` !== mountedKey) mountRange();
-            else repairVisibleRows();
-            for (let index = first; index <= last; index += 1) {
-                coverRowForSearchReturn(index);
-            }
+            introSchedule.length = 0;
+            introPlan.clear();
+            stream.indexes().forEach(stream.stopEntering);
+            mountRange(true);
             inView = true;
-            if (!running) play();
-        };
-
-        const resumeGalleryDrift = () => {
-            gallerySearchFading = false;
-            gallerySearchFrozen = false;
-            const fadeAt = performance.now();
-            const motionScale = reducedMotion ? REDUCED_MOTION_SPEED_SCALE : 1;
-            const dt = lastTime
-                ? Math.min(MAX_FRAME_SECONDS, (fadeAt - lastTime) / 1000)
-                : Math.min(MAX_FRAME_SECONDS, 1 / 60);
-            lastTime = fadeAt;
-            positionWriter = 'tick';
-            if (motionScale > 0 && dt > 0) {
-                pool.forEach((slot) => {
-                    if (slot.frozen) return;
-                    slot.x += slot.speed * motionScale * dt;
-                    paint(slot);
-                });
-                if (process.env.NODE_ENV !== 'production') {
-                    console.info('[search-return]', { driftAfterMs: 0 });
-                }
-                searchReturnFadeAt = 0;
-            } else {
-                pool.forEach((slot) => {
-                    if (slot.frozen) return;
-                    paint(slot);
-                });
-                searchReturnFadeAt = fadeAt;
-            }
-            retireExitedTiles();
-            coverLiveRows();
-            const incoming = visibleGalleryEls(true);
-            const incomingSet = new Set(incoming);
+            play();
+            const incoming = visibleGalleryEls();
             pool.forEach((slot) => {
-                if (!slot?.el || !slotIsLive(slot)) return;
-                if (incomingSet.has(slot.el)) {
-                    slot.el.style.opacity = '0';
-                    slot.paintedOpacity = 1;
-                    return;
-                }
-                slot.el.style.opacity = '1';
                 slot.paintedOpacity = 1;
+                slot.el.style.transition = 'none';
+                slot.el.style.opacity = '1';
             });
-            beginSearchGapWatch();
-            logSearchBag('after-return');
+            incoming.forEach((el) => {
+                el.style.opacity = '0';
+            });
             return incoming;
         };
 
@@ -6976,25 +5186,14 @@ function Clothing() {
             searchGen = gen;
             searchQuery = query;
             const replacing = searchActive;
-            if (!replacing) {
-                if (searchBagBefore == null) searchBagBefore = logSearchBag('before-first-search');
-                gallerySearchFading = true;
-                gallerySearchFrozen = false;
-                leftFillPaused = true;
-                searchFadeOutStartedAt = performance.now();
-            }
+            if (!replacing) gallerySearchFading = true;
             const outgoing = replacing
                 ? [...searchBoard.querySelectorAll(searchOutgoingSelector)]
                 : visibleGalleryEls();
             await wipeElements(outgoing, false);
             if (cancelled || searchGen !== gen) {
                 searchBusy = false;
-                if (!searchActive) {
-                    gallerySearchFading = false;
-                    gallerySearchFrozen = false;
-                    leftFillPaused = false;
-                    searchFadeOutStartedAt = 0;
-                }
+                if (!searchActive) gallerySearchFading = false;
                 if (searchReturnQueued && searchActive) exitSearch();
                 return;
             }
@@ -7034,9 +5233,6 @@ function Clothing() {
                 setSearchStatus('', 0);
                 syncSearchClear();
                 gallerySearchFading = false;
-                gallerySearchFrozen = false;
-                leftFillPaused = false;
-                searchFadeOutStartedAt = 0;
                 return;
             }
             searchBusy = true;
@@ -7054,25 +5250,14 @@ function Clothing() {
                 return;
             }
             destroySearchBoard();
-            pool.forEach((slot) => {
-                if (!slot?.el) return;
-                slot.el.style.opacity = '0';
-                slot.paintedOpacity = 0;
-            });
             restoreGalleryAfterSearch();
-            prepareGalleryReturn();
-            const incoming = resumeGalleryDrift();
-            await wipeElements(incoming, true);
+            await wipeElements(returnToGallery(), true);
             if (cancelled || searchGen !== gen) {
                 searchBusy = false;
                 return;
             }
-            incoming.forEach((el) => {
-                el.style.transition = '';
-            });
             pool.forEach((slot) => {
-                if (!incoming.includes(slot.el)) return;
-                slot.paintedOpacity = 1;
+                slot.el.style.transition = '';
             });
             searchBusy = false;
             syncPlayback();
@@ -7270,63 +5455,22 @@ function Clothing() {
         fitPastNotch();
         applyLayoutMetrics();
 
-        const playIntro = !reducedMotion && !hasPlayedIntro();
-        const onScreenIndexes = () => {
-            const { first, last } = visibleBounds();
-            const indexes = [];
-            for (let index = first; index <= last; index += 1) indexes.push(index);
-            return indexes;
-        };
+        fitStream();
 
+        const playIntro = !reducedMotion && !hasPlayedIntro();
         if (playIntro) {
-            const introIndexes = onScreenIndexes();
-            // Sideways only a couple of rows fit on a phone, and one that stays
-            // empty for a while looks broken. They come in at the same moment.
-            const together = phoneIsSideways();
-            const schedule = together
-                ? introIndexes.map((index) => ({ index, at: 0 }))
-                : introStartTimes(introIndexes);
-            schedule.forEach(({ index }) => assignRowPhotos(index));
-            const decodeOrder = schedule.flatMap(({ index }) => rowAssignments.get(index) || []);
-            const decoded = mapWithConcurrency(decodeOrder, DECODE_CONCURRENCY, decodeSmall);
-            if (together) introTogether = Promise.race([decoded, waitMs(INTRO_TOGETHER_MAX_MS)]);
-            schedule.forEach((item) => scheduleIntroRow(item.index, item.at));
-            introSchedule.sort((a, b) => a.at - b.at);
-            introNextAt =
-                (schedule[schedule.length - 1]?.at || INTRO_FIRST_DELAY_SECONDS) +
-                INTRO_MIN_GAP_SECONDS;
-            mountRange();
-            syncPlayback();
-        } else {
-            section.style.visibility = 'hidden';
-            holdMotion = true;
-            bootPromises = [];
-            mountRange();
-            const pending = bootPromises || [];
-            bootPromises = null;
-            const visible = new Set(onScreenIndexes());
-            const visibleJobs = pending
-                .filter((entry) => visible.has(entry.index))
-                .map((entry) => entry.job);
-            Promise.all(visibleJobs.length ? visibleJobs : pending.map((entry) => entry.job)).then(
-                () => {
-                    if (cancelled) return;
-                    holdMotion = false;
-                    pool.forEach((slot) => {
-                        slot.frozen = false;
-                        paint(slot);
-                    });
-                    section.style.visibility = '';
-                    inView = true;
-                    coverLiveRows();
-                    syncPlayback();
-                }
-            );
+            const { first, last } = visibleBounds();
+            planIntro(Array.from({ length: last - first + 1 }, (_, i) => first + i));
         }
+        running = !document.hidden;
+        introLookedAt = performance.now();
+        loader.run();
+        mountRange();
+        syncPlayback();
 
         const intersection = new IntersectionObserver(
             ([entry]) => {
-                if (searchActive || viewer || holdMotion) {
+                if (searchActive || viewer) {
                     inView = true;
                     syncPlayback();
                     return;
@@ -7339,11 +5483,12 @@ function Clothing() {
         intersection.observe(section);
 
         const onVisibility = () => {
-            // Glides would carry on in a hidden tab and leave the rows empty.
-            if (document.hidden) pause();
-            else syncPlayback();
+            // The rows would drift on in a hidden tab and end up empty.
+            if (document.hidden) rememberPhotos();
+            syncPlayback();
         };
         document.addEventListener('visibilitychange', onVisibility);
+        window.addEventListener('pagehide', rememberPhotos);
 
         let scrollFrame = 0;
         const onScroll = () => {
@@ -7369,20 +5514,13 @@ function Clothing() {
                 scrollFrame = 0;
                 if (cancelled || suppressScroll || scrollLockY != null) return;
                 if (viewer && viewer.phase === 'closing') return;
-                pumpSmalls();
                 syncBandLarges();
-                const { first, last } = visibleBounds();
-                let hole = `${first}:${last}` !== mountedSpan;
-                if (!hole) {
-                    for (let index = first; index <= last; index += 1) {
-                        if (!rowIsCovered(index)) {
-                            hole = true;
-                            break;
-                        }
-                    }
+                if (rangeKey(visibleBounds(), visibleBounds(ROW_LINGER_PX)) !== mountedRange) {
+                    mountRange();
+                } else {
+                    keepBuilding();
                 }
-                if (hole) mountRange();
-                else repairVisibleRows(first, last);
+                if (hoverSlot) syncHover();
             });
         };
         window.addEventListener('scroll', onScroll, { passive: true });
@@ -7407,12 +5545,64 @@ function Clothing() {
         window.addEventListener('touchstart', interruptSearchBandScroll, { passive: true });
         window.addEventListener('touchmove', interruptSearchBandScroll, { passive: true });
 
+        // Puts the opened photo and its text in their place for the new size.
+        const relayoutViewer = () => {
+            clipOverlayToHeader();
+            viewer.layout = layoutViewer(viewer.spec, viewer.slot);
+            viewer.hiddenRows = hiddenRowsFor(viewer.layout);
+            viewer.to = { x: viewer.layout.endLeft, y: viewer.layout.endTop, scale: 1 };
+            const resized = openTargetFor(viewer.layout);
+            viewer.openTo = resized.pose;
+            if (viewer.phase !== 'sliding') viewer.needsSlide = resized.slide;
+            if (activeFlyer) sizeFlyer(activeFlyer, viewer.layout);
+            placeCaption(viewer.layout);
+            placePanel(viewer.layout);
+            applyRows(viewer.rowMotion === 'hold' ? 1 : (viewer.rowAmount || 0));
+            viewer.settled = false;
+        };
+
+        const relayoutPage = () => {
+            resizeMissed = false;
+            if (cancelled || pageIsZoomed()) return;
+            if (viewer && viewer.phase === 'closing') {
+                if (searchActive && searchSizeChanged()) searchLayoutStale = true;
+                resizeMissed = !searchActive;
+                return;
+            }
+            if (searchActive) {
+                if (!searchSizeChanged()) return;
+                if (!viewer) {
+                    relayoutSearchBoard();
+                    return;
+                }
+                searchLayoutStale = true;
+                applyLayoutMetrics();
+                cacheStreamOrigin();
+                relayoutViewer();
+                return;
+            }
+            if (layoutHeld) {
+                resizeMissed = true;
+                return;
+            }
+            applyLayoutMetrics();
+            allocatedRows = 0;
+            if (hoverSlot) dropHover(true);
+            fitStream();
+            rows.forEach((row, index) => placeRow(index));
+            mountRange(true);
+            if (fineHover) syncHover();
+            syncPlayback();
+        };
+
         let resizeFrame = 0;
         const onResize = () => {
             if (pageIsZoomed()) return;
             fitPastNotch();
             // Turned sideways before every row had started: no more waiting.
-            if (phoneIsSideways()) introSchedule.forEach((item) => { item.at = 0; });
+            if (phoneIsSideways() && introSchedule.length) {
+                startTogether();
+            }
             const width = window.innerWidth;
             const widthChanged = Math.abs(width - layoutWidth) >= 1;
             if (width < MOBILE_BREAKPOINT_PX) {
@@ -7429,89 +5619,10 @@ function Clothing() {
                 onScroll();
                 return;
             }
-            if (!searchActive && layoutWritesQuiet() && !galleryBands.length && !closingBands.length) return;
             if (resizeFrame) return;
             resizeFrame = requestAnimationFrame(() => {
                 resizeFrame = 0;
-                if (cancelled || pageIsZoomed()) return;
-                if (!searchActive && layoutWritesQuiet()) return;
-                if (viewer && viewer.phase === 'closing') {
-                    if (searchActive && searchSizeChanged()) searchLayoutStale = true;
-                    return;
-                }
-                if (searchActive) {
-                    if (!searchSizeChanged()) return;
-                    if (!viewer) {
-                        relayoutSearchBoard();
-                        return;
-                    }
-                    searchLayoutStale = true;
-                    applyLayoutMetrics();
-                    cacheStreamOrigin();
-                    clipOverlayToHeader();
-                    viewer.layout = layoutViewer(viewer.spec, viewer.slot);
-                    viewer.hiddenRows = hiddenRowsFor(viewer.layout);
-                    viewer.to = { x: viewer.layout.endLeft, y: viewer.layout.endTop, scale: 1 };
-                    const resized = openTargetFor(viewer.layout);
-                    viewer.openTo = resized.pose;
-                    if (viewer.phase !== 'sliding') viewer.needsSlide = resized.slide;
-                    if (activeFlyer) sizeFlyer(activeFlyer, viewer.layout);
-                    placeCaption(viewer.layout);
-                    placePanel(viewer.layout);
-                    applyRows(viewer.rowMotion === 'hold' ? 1 : (viewer.rowAmount || 0));
-                    viewer.settled = false;
-                    return;
-                }
-                if (layoutWritesQuiet()) return;
-                runAsWriter('resize', () => {
-                const previousHeight = itemHeight;
-                applyLayoutMetrics();
-                allocatedRows = 0;
-                const scale = previousHeight > 0 ? itemHeight / previousHeight : 1;
-                if (Math.abs(scale - 1) > 0.001) {
-                    pool.forEach((slot) => {
-                        slot.x *= scale;
-                        slot.width *= scale;
-                        slot.speed = speedFor(slot.id);
-                        slot.el.style.width = `${slot.width}px`;
-                        slot.el.style.height = `${itemHeight}px`;
-                        paint(slot);
-                    });
-                } else {
-                    pool.forEach((slot) => {
-                        slot.speed = speedFor(slot.id);
-                    });
-                }
-                const rowIndexes = [...new Set(pool.map((slot) => slot.row))];
-                const entering = new Set(
-                    rowIndexes.filter((index) => rowIsEnteringFromLeft(index))
-                );
-                rowIndexes.forEach((index) => packRow(index, entering.has(index)));
-                rowIndexes.forEach((index) =>
-                    fillRowToCover(index, entering.has(index) ? 'enter-left' : 'filled')
-                );
-                coverLiveRows();
-                mountRange();
-                if (viewer) {
-                    clipOverlayToHeader();
-                    viewer.layout = layoutViewer(viewer.spec, viewer.slot);
-                    viewer.hiddenRows = hiddenRowsFor(viewer.layout);
-                    viewer.to = { x: viewer.layout.endLeft, y: viewer.layout.endTop, scale: 1 };
-                    const resized = openTargetFor(viewer.layout);
-                    viewer.openTo = resized.pose;
-                    if (viewer.phase !== 'sliding') viewer.needsSlide = resized.slide;
-                    if (activeFlyer) sizeFlyer(activeFlyer, viewer.layout);
-                    placeCaption(viewer.layout);
-                    placePanel(viewer.layout);
-                    applyRows(viewer.rowMotion === 'hold' ? 1 : (viewer.rowAmount || 0));
-                    viewer.settled = false;
-                }
-                if (fineHover && hoverSlot) {
-                    hoverSlot.el.style.setProperty('--stream-outline', `${outlineFor(hoverSlot)}px`);
-                    syncLabel(hoverSlot);
-                }
-                syncPlayback();
-                });
+                relayoutPage();
             });
         };
         window.addEventListener('resize', onResize);
@@ -7520,25 +5631,21 @@ function Clothing() {
             window.visualViewport.addEventListener('scroll', onScroll);
         }
 
-        const repairTimer = window.setInterval(() => {
-            if (cancelled || suppressScroll || scrollLockY != null) return;
-            if (searchActive || viewer || layoutWritesQuiet()) return;
-            repairVisibleRows();
-        }, 500);
-
         return () => {
+            rememberPhotos();
             cancelled = true;
-            window.clearInterval(repairTimer);
-            clearIntroSchedule();
             pause();
+            loader.stop();
             intersection.disconnect();
             document.removeEventListener('visibilitychange', onVisibility);
+            window.removeEventListener('pagehide', rememberPhotos);
             document.removeEventListener('click', swallowGhostClick, true);
             document.removeEventListener('keydown', onKeyDown);
             if (searchForm) searchForm.removeEventListener('submit', onSearchSubmit);
             if (searchInput) searchInput.removeEventListener('input', onSearchInput);
             if (searchClear) searchClear.removeEventListener('click', onSearchClear);
             window.removeEventListener('resize', onResize);
+            marks.stop();
             window.removeEventListener('scroll', onScroll);
             window.removeEventListener('wheel', interruptMobileOpenScroll);
             window.removeEventListener('touchstart', interruptMobileOpenScroll);
@@ -7570,14 +5677,10 @@ function Clothing() {
             overlay.remove();
             flyers.forEach((node) => node.root.remove());
             closeBtn.remove();
+            cartMark.el.remove();
             caption.remove();
             clearPanelReveal();
             panel.remove();
-            pool.forEach((slot) => slot.el.remove());
-            decodedSpecs.forEach((spec) => {
-                if (spec?.objectUrl) URL.revokeObjectURL(spec.objectUrl);
-            });
-            decodedSpecs.clear();
             largeInflight.forEach((load) => load.controller.abort());
             largeInflight.clear();
             largeDecoded.forEach((loaded) => {
@@ -7592,11 +5695,11 @@ function Clothing() {
         <div className="clothing-container bg-level-3">
             <div className="header-container">
                 <div className="header-nav">
-                    <button className="header-button" onClick={() => navigate('/store')}>
-                        Store
-                    </button>
                     <button className="header-button" onClick={() => navigate('/portfolio')}>
                         Portfolio
+                    </button>
+                    <button className="header-button" onClick={() => navigate('/store')}>
+                        Store
                     </button>
                 </div>
                 <span className="header-logo" onClick={() => navigate('/')}>

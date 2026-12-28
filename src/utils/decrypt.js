@@ -1,4 +1,4 @@
-// Shared by the landing page title and the /clothing gallery panel.
+// Shared by the landing page title and the Photography page's panel.
 export const SCRAMBLE_CHARS = '!<>-_\\/[]{}=+*^?#$%&@ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 
 // Timing matches the old 60fps frame counts: characters started every

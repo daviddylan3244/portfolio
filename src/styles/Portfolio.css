@@ -169,14 +169,55 @@ li {
 
 .resume-role-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas:
-    "title dates"
-    "meta dates";
+    "icon title dates"
+    "icon meta dates";
   column-gap: 1.5rem;
   row-gap: 0.3rem;
   align-items: baseline;
   margin-bottom: 0.9rem;
+}
+
+.resume-icon {
+  grid-area: icon;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  margin-right: -0.45rem;
+  border-radius: 6px;
+  overflow: hidden;
+  color: white;
+  font-size: 1.05rem;
+  line-height: 1;
+}
+
+a.resume-icon {
+  text-decoration: none;
+  transition: transform 200ms ease-out;
+}
+
+a.resume-icon:focus-visible {
+  outline: 2px solid #8A99EC;
+  outline-offset: 3px;
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  a.resume-icon:hover {
+    transform: scale(1.06);
+  }
+}
+
+.resume-icon.is-outlined {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
+.resume-icon img,
+.resume-icon svg {
+  display: block;
+  height: auto;
 }
 
 .resume-role-head h3 {
@@ -226,6 +267,80 @@ li {
 
 .resume-container li:last-child {
   margin-bottom: 0;
+}
+
+.resume-note strong {
+  color: white;
+}
+
+/* Concentrations and minor on one line, as far from the left edge as from the
+   right one. The line is 63 letters and two gaps long; on a narrower window it
+   gets smaller letters. */
+.resume-role {
+  container-type: inline-size;
+}
+
+.resume-container .resume-note.resume-focus {
+  --focus-gap: 0.9rem;
+  font-family: "Courier Prime", "Courier New", monospace;
+  font-size: min(1.0625rem, calc((100cqi - 2 * var(--focus-gap)) / 38));
+}
+
+.resume-focus {
+  display: flex;
+  justify-content: center;
+}
+
+.resume-focus span {
+  white-space: nowrap;
+}
+
+.resume-focus span + span::before {
+  content: '•';
+  display: inline-block;
+  width: 1ch;
+  margin: 0 var(--focus-gap);
+  text-align: center;
+}
+
+/* Each course is a tag, one color and one row of tags for each field. */
+.resume-container .resume-courses {
+  margin: 0.8rem 0 1.1rem;
+}
+
+.resume-container .resume-courses ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin: 0 0 0.55rem;
+  padding: 0;
+  list-style: none;
+}
+
+.resume-container .resume-courses li {
+  margin: 0;
+  padding: 0.2rem 0.8rem;
+  border: 1px solid rgb(var(--tag));
+  border-radius: 99px;
+  background: rgba(var(--tag), 0.16);
+  font-size: 0.9375rem;
+  line-height: 1.6;
+}
+
+.courses-finance {
+  --tag: 127, 176, 138;
+}
+
+.courses-business {
+  --tag: 210, 166, 90;
+}
+
+.courses-design {
+  --tag: 138, 153, 236;
+}
+
+.courses-law {
+  --tag: 207, 127, 116;
 }
 
 .skill-group {
@@ -293,6 +408,8 @@ li {
 
   .social-links a {
     min-height: 44px;
+    /* The email fits on one line on a small phone too. */
+    font-size: min(1rem, 4vw);
     display: inline-flex;
     align-items: center;
   }
@@ -328,11 +445,39 @@ li {
   }
 
   .resume-role-head {
-    grid-template-columns: 1fr;
+    grid-template-columns: auto minmax(0, 1fr);
     grid-template-areas:
-      "title"
-      "dates"
-      "meta";
+      "icon title"
+      "icon dates"
+      "icon meta";
+    column-gap: 1.25rem;
+  }
+
+  .resume-role-head h3 {
+    text-wrap: balance;
+  }
+
+  /* Too narrow for one line: one under the other. */
+  .resume-container .resume-note.resume-focus {
+    font-size: min(0.875rem, calc(100cqi / 24.2));
+  }
+
+  .resume-container .resume-courses li {
+    font-size: 0.8125rem;
+  }
+
+  .resume-focus {
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .resume-focus span + span::before {
+    content: none;
+  }
+
+  /* The line breaks between the company and the city, not inside them. */
+  .resume-role-meta span {
+    white-space: nowrap;
   }
 
   .resume-role-dates {
@@ -427,6 +572,7 @@ li {
 
   .social-links a {
     min-height: 34px;
+    font-size: inherit;
   }
 
   .resume-container .resume-bio {
@@ -452,10 +598,23 @@ li {
   }
 
   .resume-role-head {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas:
-      "title dates"
-      "meta dates";
+      "icon title dates"
+      "icon meta dates";
+  }
+
+  .resume-container .resume-note.resume-focus {
+    --focus-gap: 0.4rem;
+    font-size: min(0.8125rem, calc((100cqi - 2 * var(--focus-gap)) / 38));
+  }
+
+  .resume-focus {
+    flex-direction: row;
+  }
+
+  .resume-focus span + span::before {
+    content: '•';
   }
 
   .resume-role-dates {

@@ -1,0 +1,21 @@
+{
+  "items": [
+    {
+      "id": "photo-sorter",
+      "title": "Photo Sorter",
+      "kind": "Windows, Mac soon",
+      "price": 10,
+      "crossedOut": true,
+      "picture": {
+        "src": "/Product-design/photo-sorter/app.jpg",
+        "width": 1200,
+        "height": 1200
+      }
+    }
+  ],
+  "photo": {
+    "kind": "Digital photo",
+    "price": 5,
+    "crossedOut": true
+  }
+}

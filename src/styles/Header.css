@@ -68,6 +68,26 @@
   transform: scale(1.1);
 }
 
+/* On a computer the menu is nearly as large as the title, and its two lines sit
+   4px below the middle of it. A phone held sideways keeps the small menu. */
+@media (min-width: 1025px), (min-width: 769px) and (min-height: 501px) {
+  .header-nav {
+    top: calc(8px + env(safe-area-inset-top, 0px));
+    bottom: 0;
+    height: max-content;
+    width: max-content;
+    margin: auto 0;
+    gap: 3px;
+  }
+
+  .header-button {
+    padding: 1px 12px;
+    font-size: 1.2rem;
+    line-height: 1.35;
+    transform-origin: left center;
+  }
+}
+
 .store-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

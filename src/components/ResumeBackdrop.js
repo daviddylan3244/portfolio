@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import backdropPhotos from '../data/backdrop-photos.json';
 import backdropSprite from '../assets/backdrop-sprite.jpg';
+import { createPhotoTube, planWall } from '../utils/photoTube';
 import '../styles/ResumeBackdrop.css';
 
 // Production uses this. In development, ?design=1 or ?design=2 overrides it.
@@ -61,6 +62,10 @@ const LIBRARY = backdropPhotos.photos.map((entry) => ({
   sheetWidth: entry.width,
   sheetHeight: entry.height,
 }));
+
+// The round wall the rows bend along: how much larger photos are at the sides.
+const WALL = { most: 1.4, perAspect: 0.4 };
+const WIDEST = Math.max(...LIBRARY.map(({ sheetWidth, sheetHeight }) => sheetWidth / sheetHeight));
 
 const FADE_MS = 400;
 const IMAGE_WAIT_MS = 4000;
@@ -228,7 +233,7 @@ function whenImageReady(url) {
       window.clearTimeout(timer);
       img.onload = null;
       img.onerror = null;
-      resolve(Boolean(ok && img.naturalWidth > 0));
+      resolve(ok && img.naturalWidth > 0 ? img : null);
     };
     const timer = window.setTimeout(() => finish(false), IMAGE_WAIT_MS);
     img.onload = () => finish(true);
@@ -261,9 +266,13 @@ function ResumeBackdrop() {
     let layoutWidth = 0;
     let layoutHeight = 0;
     let animations = [];
+    let tube = null;
+    let sprite = null;
     const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
 
     const clearRows = () => {
+      tube?.destroy();
+      tube = null;
       animations.forEach((animation) => animation.cancel());
       animations = [];
       while (root.firstChild) root.removeChild(root.firstChild);
@@ -344,10 +353,22 @@ function ResumeBackdrop() {
       const viewportWidth = window.innerWidth;
       const viewportHeight = root.clientHeight || window.innerHeight;
       const metrics = metricsFor(viewportWidth, viewportHeight, design);
+      clearRows();
+      // Without WebGL the photos stay in flat rows.
+      tube = createPhotoTube(root, sprite);
+      if (tube) {
+        const width = Math.max(viewportWidth, root.clientWidth);
+        const wall = planWall(width, viewportHeight, WALL);
+        // Long enough that a photo comes back only once it is out of sight.
+        const rows = buildPlan(wall.reach + metrics.bandHeight * WIDEST, metrics, design);
+        tube.show(wall, rows, metrics.bandHeight + metrics.rowGap, reduced);
+        layoutWidth = window.innerWidth;
+        layoutHeight = window.innerHeight;
+        return;
+      }
       // Beside a notch the rows reach a little further than the window.
       const rows = buildPlan(Math.max(viewportWidth, root.clientWidth), metrics, design);
       if (dead || gen !== generation) return;
-      clearRows();
       mount(rows, metrics, reduced);
       layoutWidth = window.innerWidth;
       layoutHeight = window.innerHeight;
@@ -355,7 +376,10 @@ function ResumeBackdrop() {
 
     const boot = async () => {
       const ready = await whenImageReady(backdropSprite);
+      // Unpacked before it is drawn, so the first frame doesn't wait for it.
+      if (ready?.decode) await ready.decode().catch(() => {});
       if (dead || !ready) return;
+      sprite = ready;
       spriteReady = true;
       root.style.setProperty('--backdrop-sprite', `url("${backdropSprite}")`);
       layout();

@@ -17,6 +17,13 @@
         font-display: block;
         src: url("%PUBLIC_URL%/fonts/black-ops-one.woff2") format("woff2");
       }
+      /* The red pencil on the Photography page; only loaded where it is used. */
+      @font-face {
+        font-family: "Rock Salt";
+        font-style: normal;
+        font-weight: 400;
+        src: url("%PUBLIC_URL%/fonts/rock-salt.woff2") format("woff2");
+      }
     </style>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -29,5 +36,12 @@
   <body>
     <noscript>You need to enable JavaScript to run this app.</noscript>
     <div id="root"></div>
+    <!-- The rough edge of the red pencil on the Photography page (Clothing.css). -->
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <filter id="pencil-edge" x="-20%" y="-20%" width="140%" height="140%">
+        <feTurbulence type="fractalNoise" baseFrequency=".11" numOctaves="3" seed="4"/>
+        <feDisplacementMap in="SourceGraphic" scale="4"/>
+      </filter>
+    </svg>
   </body>
 </html>

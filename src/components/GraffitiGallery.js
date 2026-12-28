@@ -5,8 +5,12 @@ import '../styles/Header.css';
 import '../styles/Portfolio.css';
 import '../styles/GraffitiGallery.css';
 import designStacks from '../data/design-stacks.json';
+import captions from '../data/design-captions.json';
+import { layPile } from '../utils/pileLayout';
 import { createTextReveal, setDescriptionText } from '../utils/textReveal';
 import { SIDEWAYS_PHONE, notch } from '../utils/pastNotch';
+import CartButton from './CartButton';
+import { IndexPage, PageNumber, Pile, pileSize, whenDrawable } from './FolderPages';
 
 const CLOSE_MS = 450;
 const CHROME_FADE_MS = 180;
@@ -65,13 +69,15 @@ const itemImages = (item) => {
 
 // Hover multi-prints use the same 3.5% white edge as a single page image.
 const PAGE_EDGE = 0.035;
+// The space between two pictures on one page, as in GraffitiGallery.css.
+const PAGE_GAP = PAGE_EDGE * 2;
 
 const pageStackAspect = (images) => {
     const edge = PAGE_EDGE;
     const total = images.reduce((sum, image) => {
         const aspect = Math.max(0.2, aspectOf(image));
         return sum + ((1 - edge * 2) / aspect) + edge * 2;
-    }, 0) + Math.max(0, images.length - 1) * edge;
+    }, 0) + Math.max(0, images.length - 1) * PAGE_GAP;
     return 1 / total;
 };
 
@@ -872,25 +878,105 @@ const sidesOf = (items) => {
 const spreadOf = (index) => Math.floor(index / 2);
 const isLeftPage = (index, count) => count > 1 && index % 2 === 0;
 
-function PageWords({ item, index, count }) {
+// A folder can start with an index, on its first left page. It is a page like
+// the others, but not a design. A phone held sideways shows one design at a
+// time with a list beside it: there the index is that list.
+const isIndexed = (stack) => stack.items[0]?.type === 'index';
+const withoutIndex = (stack) => (
+    isIndexed(stack) ? { ...stack, items: stack.items.slice(1), index: true } : stack
+);
+const designCount = (stack) => stack.items.length - (isIndexed(stack) ? 1 : 0);
+// Such a folder has numbered pages, and its index is page 1, also where it is
+// the list beside the designs.
+const isNumbered = (stack) => isIndexed(stack) || Boolean(stack.index);
+const pageNo = (stack, index) => index + (stack.index ? 2 : 1);
+const pageTotal = (stack) => pageNo(stack, stack.items.length - 1);
+const indexRows = (stack) => stack.items
+    .map((item, index) => ({ goTo: index, title: itemCopy(item).title, page: pageNo(stack, index) }))
+    .slice(isIndexed(stack) ? 1 : 0);
+const placeOf = (stack, index) => (
+    `${isNumbered(stack) ? 'Page' : 'Item'} ${pageNo(stack, index)} of ${pageTotal(stack)}`
+);
+
+// Thin lines come out dotted when a turned picture is drawn a lot smaller than
+// it is: the small polaroids have pictures of their own.
+const polaroidSrc = (src) => pageSrc(src).replace('/Product-design/pages/', '/Product-design/polaroids/');
+
+const printsOf = (item) => item.prints || itemImages(item).map((image) => ({
+    ...image,
+    small: polaroidSrc(image.src),
+    page: pageSrc(image.src),
+    title: captions[image.src] || '',
+    alt: [item.title, captions[image.src]?.toLowerCase()].filter(Boolean).join(', '),
+}));
+
+// Designs that follow each other under one title are one project: polaroids on
+// one page, and no two of those pages have them lying the same way. A design by
+// itself stays as it is, also one with two pictures of its own, like GOYA.
+const pagesWith = {};
+const projectsOf = (items) => {
+    const projects = [];
+    items.forEach((item) => {
+        const same = projects[projects.length - 1];
+        if (same && item.title && same[0].title === item.title) same.push(item);
+        else projects.push([item]);
+    });
+    return projects.map((project) => {
+        const [item] = project;
+        if (project.length < 2 && !item.prints) return item;
+        const prints = project.flatMap(printsOf).map((print) => ({ ...print, aspect: aspectOf(print) }));
+        const nth = pagesWith[prints.length] || 0;
+        pagesWith[prints.length] = nth + 1;
+        return { ...item, type: 'pile', prints, layout: layPile(prints.map(({ aspect }) => aspect), nth) };
+    });
+};
+
+// A folder starts with an index, unless there is only one design to find.
+const folders = designStacks.map((stack) => {
+    const items = projectsOf(stack.items);
+    return { ...stack, items: items.length > 1 ? [{ type: 'index', title: 'Index' }, ...items] : items };
+});
+const foldersOneByOne = folders.map(withoutIndex);
+
+function PageWords({ item, place }) {
     return (
         <>
             <span className="design-file-cap">{itemCopy(item).title}</span>
-            <span className="design-file-meta">
-                Item {index + 1} of {count}
-            </span>
+            <span className="design-file-meta">{place}</span>
         </>
     );
 }
 
-function PageDesign({ item, index, count, priority = false }) {
+function PageDesign({ item, index, place, phone = false, priority = false, onHold }) {
     const images = itemImages(item);
+    if (item.type === 'pile') {
+        return (
+            <>
+                <span className="design-file-mount is-pile" data-item={index}>
+                    <Pile name={item.title} prints={item.prints} layout={item.layout} tap={phone} onHold={onHold} />
+                </span>
+                <PageWords item={item} place={place} />
+            </>
+        );
+    }
     return (
         <>
             <span className={`design-file-mount${images.length > 1 ? ' is-multi' : ''}`} data-item={index}>
                 {images.length ? <PagePictures item={item} priority={priority} /> : null}
             </span>
-            <PageWords item={item} index={index} count={count} />
+            <PageWords item={item} place={place} />
+        </>
+    );
+}
+
+// The page beside the last design of a folder with an index: its notes, as in
+// the enlarged folder.
+function PageNotes({ item }) {
+    const { title, description } = itemCopy(item);
+    return (
+        <>
+            <span className="design-file-cap">{title}</span>
+            <span className="design-file-notes">{description}</span>
         </>
     );
 }
@@ -962,6 +1048,7 @@ function CaseFile({ stack, stackIndex, className, inert, phone, paired, showPage
         swipe: null,
         swiped: false,
         leaving: false,
+        hold: false,
     });
     const propsRef = useRef({});
     propsRef.current = { inert, onOpenDetail, onOpenFile };
@@ -1092,6 +1179,11 @@ function CaseFile({ stack, stackIndex, className, inert, phone, paired, showPage
     function tick() {
         const state = stateRef.current;
         if (!state.open || state.manual) return;
+        // Not while the mouse is on something that reacts to it.
+        if (state.hold) {
+            scheduleTick(FILE_EVERY_MS);
+            return;
+        }
         if (state.turned < pages().length - 1) {
             turnForward();
             scheduleTick(FILE_EVERY_MS);
@@ -1099,6 +1191,10 @@ function CaseFile({ stack, stackIndex, className, inert, phone, paired, showPage
         }
         flipAllBack(() => scheduleTick(FILE_LOOP_PAUSE_MS));
     }
+
+    const hold = (on) => {
+        stateRef.current.hold = on;
+    };
 
     // Pages turn by themselves only while a mouse or the keyboard is on the
     // folder. Opened by touch, they wait for a swipe.
@@ -1163,6 +1259,7 @@ function CaseFile({ stack, stackIndex, className, inert, phone, paired, showPage
         const state = stateRef.current;
         if (!state.open || Number.isInteger(showPageRef.current)) return;
         clearTimers();
+        state.hold = false;
         state.open = false;
         state.closing = true;
         state.turnedAtClose = state.turned;
@@ -1182,6 +1279,7 @@ function CaseFile({ stack, stackIndex, className, inert, phone, paired, showPage
         const file = fileRef.current;
         clearTimers();
         const state = stateRef.current;
+        state.hold = false;
         state.open = false;
         state.closing = false;
         state.leaving = false;
@@ -1256,7 +1354,8 @@ function CaseFile({ stack, stackIndex, className, inert, phone, paired, showPage
     };
 
     // Which page of the open spread was tapped. The stage starts at the spine.
-    const openTappedPage = (clientX, byTouch) => {
+    // goTo: the design to turn to from there, picked in the index.
+    const openTappedPage = (clientX, byTouch, goTo = null) => {
         const state = stateRef.current;
         const stage = fileRef.current?.querySelector('.design-file-stage')?.getBoundingClientRect();
         if (!stage) return;
@@ -1273,7 +1372,7 @@ function CaseFile({ stack, stackIndex, className, inert, phone, paired, showPage
             side = onLeft ? right : left;
         }
         const box = { left: stage.left, top: stage.top, width: stage.width, height: stage.height };
-        propsRef.current.onOpenDetail?.(stackIndex, side, null, box, state.open);
+        propsRef.current.onOpenDetail?.(stackIndex, side, null, box, state.open, goTo);
         stayOpen();
     };
 
@@ -1484,6 +1583,8 @@ function CaseFile({ stack, stackIndex, className, inert, phone, paired, showPage
         if (propsRef.current.inert) return;
         const state = stateRef.current;
         const fromKeyboard = event.detail === 0;
+        const row = fromKeyboard ? null : event.target.closest('[data-goto]');
+        const goTo = row ? Number(row.dataset.goto) : null;
         if (state.swiped) {
             state.swiped = false;
             return;
@@ -1496,12 +1597,24 @@ function CaseFile({ stack, stackIndex, className, inert, phone, paired, showPage
             }
             // A quick second tap still belongs to the one that opened it.
             if (byTouch && performance.now() - state.openedAt < FILE_SETTLE_MS) return;
-            openTappedPage(fromKeyboard ? null : event.clientX, byTouch);
+            // A page number turns back to the index, and there it stays.
+            if (!byTouch && event.target.closest('.design-page-no.is-back')) {
+                state.manual = true;
+                clearAuto();
+                if (!state.flipping) flipAllBack();
+                return;
+            }
+            // The rows of a small index are too small for a finger: that enlarges it.
+            openTappedPage(fromKeyboard ? null : event.clientX, byTouch, byTouch ? null : goTo);
             return;
         }
         if (!fromKeyboard && (phone || state.pointer === 'touch')) {
             if (!state.open) {
                 openFile(true);
+                return;
+            }
+            if (goTo != null) {
+                openDetail(goTo);
                 return;
             }
             const onCover = event.target.closest('.design-file-cover, .design-file-page.is-turned');
@@ -1519,11 +1632,36 @@ function CaseFile({ stack, stackIndex, className, inert, phone, paired, showPage
         openDetail(currentIndex());
     };
 
-    const renderSide = (side) => (side === CONTENTS_PAGE ? (
-        <PageContents items={stack.items} />
-    ) : (
-        <PageDesign item={stack.items[side]} index={side} count={count} priority={side === 0} />
-    ));
+    const pageKind = (side) => {
+        if (side === CONTENTS_PAGE) return stack.index ? ' is-index' : ' is-contents';
+        const { type } = stack.items[side] || {};
+        return type === 'index' || type === 'pile' ? ` is-${type}` : '';
+    };
+
+    const renderSide = (side) => {
+        const kind = pageKind(side);
+        if (kind === ' is-index') return <IndexPage rows={indexRows(stack)} onHold={hold} />;
+        if (side !== CONTENTS_PAGE) {
+            return (
+                <>
+                    {isNumbered(stack) ? (
+                        // The first two pages have the index in view.
+                        <PageNumber page={pageNo(stack, side)} onHold={!phone && side > 1 ? hold : null} />
+                    ) : null}
+                    <PageDesign
+                        item={stack.items[side]}
+                        index={side}
+                        place={placeOf(stack, side)}
+                        phone={phone}
+                        priority={side === 0}
+                        onHold={hold}
+                    />
+                </>
+            );
+        }
+        if (isIndexed(stack)) return <PageNotes item={stack.items[count - 1]} />;
+        return <PageContents items={stack.items} />;
+    };
 
     const leaves = Array.from({ length: leafCount }, (_, leaf) => (
         paired
@@ -1537,7 +1675,7 @@ function CaseFile({ stack, stackIndex, className, inert, phone, paired, showPage
             type="button"
             ref={setButton}
             className={className}
-            aria-label={`${stack.title}, ${count} items`}
+            aria-label={`${stack.title}, ${designCount(stack)} items`}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerEnd}
@@ -1565,10 +1703,10 @@ function CaseFile({ stack, stackIndex, className, inert, phone, paired, showPage
                                     pageRefs.current[leaf] = node;
                                 }}
                             >
-                                <span className={`design-file-face is-front${front === CONTENTS_PAGE ? ' is-contents' : ''}`}>
+                                <span className={`design-file-face is-front${pageKind(front)}`}>
                                     {renderSide(front)}
                                 </span>
-                                <span className={`design-file-face is-reverse${back == null ? '' : ' has-design'}`}>
+                                <span className={`design-file-face is-reverse${back == null ? '' : ` has-design${pageKind(back)}`}`}>
                                     {back == null ? null : renderSide(back)}
                                 </span>
                             </span>
@@ -1579,7 +1717,7 @@ function CaseFile({ stack, stackIndex, className, inert, phone, paired, showPage
                             <span className="design-file-typed">
                                 <span>Design Work</span>
                                 <span>File No. {number}</span>
-                                <span>Contents: {count} {count === 1 ? 'item' : 'items'}</span>
+                                <span>Contents: {designCount(stack)} {designCount(stack) === 1 ? 'item' : 'items'}</span>
                             </span>
                             <BakedStamp
                                 text={stack.title}
@@ -1589,7 +1727,7 @@ function CaseFile({ stack, stackIndex, className, inert, phone, paired, showPage
                             />
                         </span>
                         <span className="design-file-face is-inside">
-                            <span className={`design-file-sheet${leftSheet ? '' : ' is-contents'}`}>
+                            <span className={`design-file-sheet${pageKind(leftSheet ? sides[0] : CONTENTS_PAGE)}`}>
                                 {renderSide(leftSheet ? sides[0] : CONTENTS_PAGE)}
                             </span>
                         </span>
@@ -1805,14 +1943,21 @@ const viewerPrint = (item, geo) => {
 };
 
 // Phone notes card, from the option 1 + 3 mockup. Peek is 12.5% of the
-// screen width, and the open card covers 60% of the page.
-const viewerPhoneBox = (geo, lift) => {
+// screen width, and the open card covers 60% of the page, or less if its words
+// need less.
+// below: the picture starts below the page number in the corner while the notes
+// are down. belowUp: also with the notes up, when it is not small enough to lie
+// beside it.
+const viewerPhoneBox = (geo, lift, wordsH, { below = false, belowUp = false } = {}) => {
     const clamped = Math.min(1, Math.max(0, lift || 0));
     const leafW = geo.w * 0.97;
     const leafH = geo.h * 0.95;
     const peek = geo.vw * 0.125;
-    const cardH = leafH * 0.6;
-    const padTop = geo.vw * 0.06;
+    const cardH = Math.round(Math.min(leafH * 0.6, wordsH ? peek + wordsH + 34 : leafH));
+    const top = geo.vw * 0.06;
+    const under = geo.w * 0.165;
+    const padDown = below ? under : top;
+    const padTop = padDown + ((belowUp ? under : top) - padDown) * clamped;
     const closedH = leafH - peek - geo.vw * 0.01;
     const openH = leafH - cardH - geo.vw * 0.005;
     const photoH = closedH + (openH - closedH) * clamped;
@@ -1831,22 +1976,38 @@ const viewerPhoneBox = (geo, lift) => {
 const viewerGrownPrint = (images, areaW, areaH) => {
     const aspect = pageStackAspect(images);
     const w = Math.min(areaW, areaH * aspect);
-    return { w, h: w / aspect, border: w * PAGE_EDGE };
+    return { w, h: w / aspect, border: w * PAGE_EDGE, gap: w * PAGE_GAP };
+};
+
+// Whether a picture is so wide that it would be under the page number, with the
+// notes down (lift 0) or up (1).
+const isUnderNumber = (images, geo, lift, wordsH) => {
+    const { areaW, areaH } = viewerPhoneBox(geo, lift, wordsH);
+    return viewerGrownPrint(images, areaW, areaH).w > geo.w * 0.7;
 };
 
 // The white edges of a single design on a computer are a little thinner.
 const viewerThinPrint = (images, areaW, areaH) => {
     const border = Math.max(4, Math.round(Math.min(areaW, areaH) * 0.03));
-    const edges = (images.length * 3 - 1) * border;
+    const gap = border * (PAGE_GAP / PAGE_EDGE);
+    const edges = images.length * 2 * border + (images.length - 1) * gap;
     const tall = images.reduce((sum, image) => sum + 1 / Math.max(0.2, aspectOf(image)), 0);
     const contentW = Math.max(1, Math.min(areaW - border * 2, (areaH - edges) / tall));
-    return { w: contentW + border * 2, h: contentW * tall + edges, border };
+    return { w: contentW + border * 2, h: contentW * tall + edges, border, gap };
 };
+
+// The page number in the top right corner, with a little room around it, in parts
+// of the page width: how far down it goes, and how far in from the right. Keep in
+// sync with .design-page-no.
+const NUMBER_BOTTOM = 0.153;
+const NUMBER_LEFT = 0.135;
 
 // A page on a computer. The design has all the room above the closed card. When
 // the card is up, as far as its words need, the design moves to the middle of
-// what is left, and shrinks if it must.
-const viewerSpreadBox = (geo, images, wordsH) => {
+// what is left, and shrinks if it must. It never covers the page number: a wide
+// one stays below it, or gets small enough to lie beside it. Polaroids keep their
+// size, and the card pushes them up ahead of it (floor), with the same room between.
+const viewerSpreadBox = (geo, item, wordsH, numbered) => {
     const leafW = geo.w * 0.97;
     const leafH = geo.h * 0.95;
     const peek = Math.round(clamp(geo.w * 0.085, 40, 56));
@@ -1856,29 +2017,56 @@ const viewerSpreadBox = (geo, images, wordsH) => {
     const areaW = leafW * 0.84;
     const areaH = Math.round(leafH - peek - top - under);
     const left = leafH - cardH - top - under;
-    const { h } = viewerGrownPrint(images, areaW, areaH);
+    if (item.type === 'pile') {
+        const pile = pileSize(areaW, areaH);
+        const floor = (leafH - cardH - top - (areaH - pile.h) / 2 - under) / pile.w;
+        return { peek, cardH, top, areaW, areaH, up: 0, less: 0, floor };
+    }
+    const { w, h } = viewerGrownPrint(itemImages(item), areaW, areaH);
+    const beside = leafW - 2 * geo.w * NUMBER_LEFT;
+    const lower = numbered ? Math.max(0, geo.w * NUMBER_BOTTOM - top) : 0;
+    let size = Math.min(1, left / h);
+    let down = 0;
+    if (lower && w * size > beside) {
+        const below = Math.min(1, (left - lower) / h);
+        size = Math.max(below, Math.min(size, beside / w));
+        if (size === below) down = Math.max(0, lower - (left - h * size) / 2);
+    }
     return {
         peek,
         cardH,
         top,
         areaW,
         areaH,
-        up: (left - areaH) / 2,
-        less: 1 - Math.min(1, left / h),
+        up: (left - areaH) / 2 + down,
+        less: 1 - size,
     };
 };
 
-// Puts a picture on show once it can be drawn at once, without a white blink.
-const whenDrawable = (event, show) => {
-    const decoding = event.currentTarget.decode?.();
-    if (decoding) decoding.then(show, show);
-    else show();
-};
+// Under the words of a design, on the right: the graphic that puts it in the cart.
+// It neither turns nor closes the page.
+function ItemFoot({ item, footRef, tabIndex }) {
+    const ownRef = useRef(null);
+    const ref = footRef || ownRef;
+    const wordsNear = () => [
+        ...ref.current.parentNode.querySelectorAll('.folder-viewer-desc-words'),
+    ];
+    return (
+        <span className="folder-viewer-card-foot" ref={ref}>
+            <CartButton
+                id={item.cart}
+                title={itemCopy(item).title}
+                tabIndex={tabIndex}
+                wordsNear={wordsNear}
+            />
+        </span>
+    );
+}
 
-function ViewerText({ item, index, count, below = false }) {
+function ViewerText({ item, place, below = false }) {
     const copy = itemCopy(item);
     return (
-        <span className={`folder-viewer-text${below ? ' is-below' : ''}`}>
+        <span className={`folder-viewer-text${below ? ' is-below' : ''}${item.cart ? ' has-cart' : ''}`}>
             <span className="folder-viewer-title">{copy.title}</span>
             {copy.date ? <span className="folder-viewer-date">{copy.date}</span> : null}
             {copy.description ? (
@@ -1886,7 +2074,11 @@ function ViewerText({ item, index, count, below = false }) {
                     <span className="folder-viewer-desc-words">{copy.description}</span>
                 </span>
             ) : null}
-            <span className="folder-viewer-item">Item {index + 1} of {count}</span>
+            {item.cart ? (
+                <ItemFoot item={item} />
+            ) : (
+                <span className="folder-viewer-item">{place}</span>
+            )}
         </span>
     );
 }
@@ -2003,20 +2195,39 @@ function ViewerSingle({ item, geo, load, top = false, frame = null, moving = fal
 
 // box: the room for the picture, where that is not simply the whole page.
 // moving: the folder is on its way up, and keeps the picture it left with.
-function ViewerMount({ item, geo, load, top = false, box = null, thin = false, moving = false }) {
+// pile: what a pile of polaroids has to know besides.
+function ViewerMount({ item, geo, load, top = false, box = null, thin = false, moving = false, closing = false, pile = null }) {
     const images = itemImages(item);
     const { title } = itemCopy(item);
     const areaW = box ? box.areaW : geo.w * 0.97 * 0.82;
     const areaH = box ? box.areaH : geo.h * 0.95 * 0.81;
+    if (item.type === 'pile') {
+        const { w, h } = pileSize(areaW, areaH);
+        return (
+            <span className={`folder-viewer-mount${top ? ' is-top' : ''}`}>
+                <Pile
+                    big
+                    name={title}
+                    prints={item.prints}
+                    layout={item.layout}
+                    style={{ width: `${w}px`, height: `${h}px` }}
+                    load={load}
+                    still={moving || closing}
+                    closing={closing}
+                    {...pile}
+                />
+            </span>
+        );
+    }
     const print = images.length ? (thin ? viewerThinPrint : viewerGrownPrint)(images, areaW, areaH) : null;
     if (images.length <= 1) {
         return <ViewerSingle item={item} geo={geo} load={load} top={top} frame={print} moving={moving} />;
     }
-    const { border } = print;
+    const { border, gap } = print;
     const contentW = print.w - border * 2;
     return (
         <span className={`folder-viewer-mount is-stack${top ? ' is-top' : ''}`}>
-            <span className="folder-viewer-stack" style={{ gap: `${border}px` }}>
+            <span className="folder-viewer-stack" style={{ gap: `${gap}px` }}>
                 {images.map((image, imageIndex) => (
                     <ViewerFrame
                         key={image.src}
@@ -2035,9 +2246,10 @@ function ViewerMount({ item, geo, load, top = false, box = null, thin = false, m
 }
 
 // onWords hears how tall the words are, and hidden is for a page under others.
-function NotesCard({ item, open, label = '', hidden = false, onWords, onToggle, onPointerDown, onPointerMove, onPointerUp }) {
+function NotesCard({ item, open, hidden = false, onWords, onToggle, onPointerDown, onPointerMove, onPointerUp }) {
     const copy = itemCopy(item);
     const scrollRef = useRef(null);
+    const footRef = useRef(null);
     const [more, setMore] = useState(false);
     const watch = `${open}|${copy.date}|${copy.description}`;
 
@@ -2059,7 +2271,8 @@ function NotesCard({ item, open, label = '', hidden = false, onWords, onToggle, 
     useLayoutEffect(() => {
         if (!onWords) return undefined;
         const words = [...scrollRef.current.children];
-        const measure = () => onWords(words.reduce((sum, node) => sum + node.offsetHeight, 0));
+        if (footRef.current) words.push(footRef.current);
+        const measure = () => onWords(words.reduce((sum, node) => sum + node.offsetHeight, footRef.current ? 8 : 0));
         measure();
         const observer = new ResizeObserver(measure);
         words.forEach((node) => observer.observe(node));
@@ -2083,10 +2296,9 @@ function NotesCard({ item, open, label = '', hidden = false, onWords, onToggle, 
                 onPointerCancel={onPointerUp}
             >
                 <span className="folder-viewer-card-title">{copy.title}</span>
-                {label ? <span className="folder-viewer-card-item">{label}</span> : null}
                 <span className="folder-viewer-card-chev" aria-hidden="true">▲</span>
             </button>
-            <span className="folder-viewer-card-body">
+            <span className={`folder-viewer-card-body${item.cart ? ' has-cart' : ''}`}>
                 <span
                     className={`folder-viewer-card-scroll${more ? ' has-more' : ''}`}
                     ref={scrollRef}
@@ -2101,6 +2313,9 @@ function NotesCard({ item, open, label = '', hidden = false, onWords, onToggle, 
                         <span className="folder-viewer-card-desc">{copy.description}</span>
                     ) : null}
                 </span>
+                {item.cart ? (
+                    <ItemFoot item={item} footRef={footRef} tabIndex={open && !hidden ? undefined : -1} />
+                ) : null}
             </span>
         </span>
     );
@@ -2118,9 +2333,9 @@ function SmallPage({ contents = false, stays = false, children }) {
 
 // A page of the enlarged folder on a computer: a design, and under it the card
 // that brings up its notes.
-function SpreadPage({ item, index, count, geo, load, moving, shown, open, onToggle, children }) {
+function SpreadPage({ item, index, geo, numbered, load, moving, closing, pile, shown, open, onToggle, children }) {
     const [wordsH, setWordsH] = useState(0);
-    const box = viewerSpreadBox(geo, itemImages(item), wordsH);
+    const box = viewerSpreadBox(geo, item, wordsH, numbered);
     return (
         <span
             className={`folder-viewer-phone${shown ? ' is-current' : ''}`}
@@ -2137,12 +2352,19 @@ function SpreadPage({ item, index, count, geo, load, moving, shown, open, onTogg
         >
             {children}
             <span className="folder-viewer-phone-photo">
-                <ViewerMount item={item} geo={geo} load={load} box={box} moving={moving} />
+                <ViewerMount
+                    item={item}
+                    geo={geo}
+                    load={load}
+                    box={box}
+                    moving={moving}
+                    closing={closing}
+                    pile={{ ...pile, floor: open ? box.floor : undefined }}
+                />
             </span>
             <NotesCard
                 item={item}
                 open={open}
-                label={`${index + 1} / ${count}`}
                 hidden={!shown}
                 onWords={setWordsH}
                 onToggle={onToggle}
@@ -2154,8 +2376,11 @@ function SpreadPage({ item, index, count, geo, load, moving, shown, open, onTogg
 // phone: a tap on the enlarged folder closes it, back into the open folder.
 // The small folder and the enlarged one are one thing that changes size: it
 // starts looking exactly like the small one, and on a phone ends like that too.
-function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, reduced, getRestRect, getSmallPhoto, showInFolder, handOver, shutFolder, onBack, onClosed }) {
+// goTo: the design to turn to once it is up, picked in the small index.
+function FolderViewer({ stack, stackIndex, startIndex, goTo: picked, from, wasOpen, phone, reduced, getRestRect, getSmallPhoto, showInFolder, handOver, shutFolder, onBack, onClosed }) {
     const count = stack.items.length;
+    const indexed = isIndexed(stack);
+    const paged = isNumbered(stack);
     const [small, setSmall] = useState(from);
     const number = fileNumber(stackIndex);
     const [geo, setGeo] = useState(() => viewerGeometry(viewerWidth(), window.innerHeight));
@@ -2183,18 +2408,27 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
     const timersRef = useRef([]);
     const leafTimersRef = useRef(new Map());
     const swipeRef = useRef(null);
+    // Lets down the polaroid that a tap brought up, while there is one.
+    const pickedRef = useRef(null);
     const notesDragRef = useRef(null);
     const ignoreNotesClickRef = useRef(false);
     const [notesLift, setNotesLift] = useState(0);
     const [notesDragging, setNotesDragging] = useState(false);
     const notesLiftRef = useRef(0);
+    // How tall the words of each design are on an upright phone.
+    const [phoneWords, setPhoneWords] = useState({});
+    const phoneWordsRef = useRef(phoneWords);
+    const hearersRef = useRef({});
+    phoneWordsRef.current = phoneWords;
     const pairedRef = useRef(paired);
     geoRef.current = geo;
     pairedRef.current = paired;
     notesLiftRef.current = notesLift;
 
+    // An upright phone has room for the notes or for a polaroid that is picked.
     const setNotes = (value) => {
         const next = Math.min(1, Math.max(0, value));
+        if (next > 0) pickedRef.current?.();
         notesLiftRef.current = next;
         setNotesLift(next);
     };
@@ -2275,7 +2509,7 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
             const page = inPairs
                 ? file.querySelector(`.folder-viewer-phone[data-item="${i}"]`)
                 : leaves()[i];
-            const photo = page?.querySelector('.folder-viewer-stack, .design-file-clip-box');
+            const photo = page?.querySelector('.folder-viewer-stack, .design-file-clip-box, .design-pile');
             const was = getSmallPhoto(i);
             if (!photo?.offsetWidth || !(was?.width > 0)) return null;
             // Where it lies, counted from the fold.
@@ -2386,7 +2620,10 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
             file.style.transition = 'none';
             file.style.transform = 'none';
             setOn(true);
-            later(VIEWER_FADE_MS, () => enterPhase('open'));
+            later(VIEWER_FADE_MS, () => {
+                enterPhase('open');
+                if (picked != null) goTo(picked);
+            });
             return clearAll;
         }
         const wrap = file.getBoundingClientRect();
@@ -2435,6 +2672,7 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
             file.style.transition = '';
             moves.forEach(({ photo }) => setPhoto(photo, '', ''));
             enterPhase('open');
+            if (picked != null) goTo(picked);
         });
         return clearAll;
     }, [geoReady]);
@@ -2465,6 +2703,17 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
         window.addEventListener('resize', onResize);
         return () => window.removeEventListener('resize', onResize);
     }, [phase]);
+
+    // Held sideways a phone has no page for the index, so every design is one
+    // place further to the front.
+    const indexedRef = useRef(indexed);
+    useLayoutEffect(() => {
+        if (indexedRef.current === indexed) return;
+        indexedRef.current = indexed;
+        const next = clamp(indexRef.current + (indexed ? 1 : -1), 0, count - 1);
+        indexRef.current = next;
+        setIndex(next);
+    }, [indexed, count]);
 
     // Turning the phone changes how many leaves there are: put them straight
     // to where this design is.
@@ -2537,13 +2786,18 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
     };
 
     // From a left page to the right one beside it no leaf turns: the folder
-    // only slides over.
+    // only slides over. From the index it can be several, one after another.
     const goTo = (next) => {
         if (phaseRef.current !== 'open' || next < 0 || next >= count) return;
         const turned = turnedFor(indexRef.current);
         const turnedNext = turnedFor(next);
-        if (turnedNext > turned) turnForward(turned);
-        else if (turnedNext < turned) turnBack(turnedNext);
+        const turn = turnedNext > turned ? turnForward : turnBack;
+        const leavesToTurn = Math.abs(turnedNext - turned);
+        for (let k = 0; k < leavesToTurn; k += 1) {
+            const leaf = turnedNext > turned ? turned + k : turned - 1 - k;
+            if (k) later(k * FILE_BACK_GAP_MS, () => turn(leaf));
+            else turn(leaf);
+        }
         indexRef.current = next;
         setIndex(next);
     };
@@ -2627,15 +2881,21 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
         later(FILE_OPEN_MS + 20, () => onClosed(restoreFocus));
     };
 
+    // With a polaroid up, the first thing to go back is that.
+    const stepBack = () => {
+        if (pickedRef.current) pickedRef.current();
+        else close();
+    };
+
     const actionsRef = useRef(null);
-    actionsRef.current = { goNext, goBack, close };
+    actionsRef.current = { goNext, goBack, stepBack };
 
     useEffect(() => {
         const onKeyDown = (event) => {
             const actions = actionsRef.current;
             if (event.key === 'Escape') {
                 event.preventDefault();
-                actions.close();
+                actions.stepBack();
             } else if (event.key === 'ArrowRight') {
                 event.preventDefault();
                 actions.goNext();
@@ -2644,7 +2904,7 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
                 actions.goBack();
             } else if (event.key === 'Tab') {
                 const root = rootRef.current;
-                const focusable = root ? [...root.querySelectorAll('button:not([disabled], [tabindex="-1"])')] : [];
+                const focusable = root ? [...root.querySelectorAll('button:not([disabled], [tabindex="-1"]), a[href]:not([tabindex="-1"])')] : [];
                 if (!focusable.length) {
                     event.preventDefault();
                     return;
@@ -2665,8 +2925,11 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
         return () => document.removeEventListener('keydown', onKeyDown);
     }, []);
 
-    const beginSwipe = (x, y) => {
-        swipeRef.current = { x, y, swiped: false };
+    // One that starts on the card is no swipe, and must not end an earlier one. A
+    // mouse on a computer turns the pages with the arrows only.
+    const beginSwipe = (target, x, y, byMouse = false) => {
+        const isNone = (byMouse && !phone) || target.closest('.folder-viewer-card');
+        swipeRef.current = isNone ? null : { x, y, swiped: false };
     };
 
     const endSwipe = (x, y) => {
@@ -2686,8 +2949,7 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
     };
 
     const onPointerDown = (event) => {
-        if (event.target.closest('.folder-viewer-card')) return;
-        beginSwipe(event.clientX, event.clientY);
+        beginSwipe(event.target, event.clientX, event.clientY, event.pointerType === 'mouse');
     };
 
     const onPointerUp = (event) => {
@@ -2695,9 +2957,8 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
     };
 
     const onTouchStart = (event) => {
-        if (event.target.closest('.folder-viewer-card')) return;
         const touch = event.changedTouches[0];
-        if (touch) beginSwipe(touch.clientX, touch.clientY);
+        if (touch) beginSwipe(event.target, touch.clientX, touch.clientY);
     };
 
     const onTouchEnd = (event) => {
@@ -2712,18 +2973,13 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
             swipeRef.current = null;
             return;
         }
-        if (phone) {
-            // The notes card is for reading, and a drag is not a tap.
-            const dragged = start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10;
-            if (!dragged && !event.target.closest('.folder-viewer-card')) close();
-            return;
-        }
+        // The notes card is for reading, and a drag is not a tap.
         if (event.target.closest('.folder-viewer-card')) return;
-        const onLeft = event.target.closest(
-            '.design-file-cover, .folder-viewer-leaf.is-turned, .folder-viewer-face.is-back'
-        );
-        if (onLeft) goBack();
-        else goNext();
+        // On a phone a tap on the paper goes back. On a computer it only lets down
+        // the polaroid that a finger brought up.
+        if (!phone && !pickedRef.current) return;
+        const dragged = start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10;
+        if (!dragged) stepBack();
     };
 
     const onNotesPointerDown = (event) => {
@@ -2750,7 +3006,7 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
             ignoreNotesClickRef.current = true;
             setNotesDragging(true);
         }
-        const metrics = viewerPhoneBox(geoRef.current, 0);
+        const metrics = viewerPhoneBox(geoRef.current, 0, phoneWordsRef.current[indexRef.current]);
         const range = Math.max(1, metrics.cardH - metrics.peek);
         setNotes(drag.base - dy / range);
     };
@@ -2784,13 +3040,15 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
         setCardsUp((prev) => prev.map((up, i) => (i === which ? !up : up)));
     };
 
+    const putCardAway = (which) => setCardsUp((prev) => prev.map((up, i) => up && i !== which));
+
     // The designs on show, and what a screen reader says about them.
     const firstShown = spread ? spreadOf(index) * 2 : index;
     const lastShown = spread ? Math.min(firstShown + 1, count - 1) : index;
     const shownNames = [...new Set([firstShown, lastShown].map((i) => itemCopy(stack.items[i]).title))].join(' and ');
     const shownItems = firstShown === lastShown
-        ? `item ${firstShown + 1}`
-        : `items ${firstShown + 1} and ${lastShown + 1}`;
+        ? `${paged ? 'page' : 'item'} ${pageNo(stack, firstShown)}`
+        : `${paged ? 'pages' : 'items'} ${pageNo(stack, firstShown)} and ${pageNo(stack, lastShown)}`;
     const phoneNavTop = Math.round(Math.min(
         geo.stageTop + geo.h + 24,
         geo.vh - VIEWER_ARROW - 12
@@ -2814,9 +3072,27 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
     const renderWords = (side) => (between ? (
         <SmallPage>
             <span />
-            <PageWords item={stack.items[side]} index={side} count={count} />
+            <PageWords item={stack.items[side]} place={placeOf(stack, side)} />
         </SmallPage>
     ) : null);
+
+    const renderNumber = (side) => (paged ? (
+        <PageNumber
+            page={pageNo(stack, side)}
+            onBack={indexed ? () => goTo(0) : null}
+            hidden={phase !== 'open' || side < firstShown || side > lastShown}
+        />
+    ) : null);
+
+    const renderIndex = () => (
+        <IndexPage rows={indexRows(stack)} onPick={goTo} still={phase !== 'open'} />
+    );
+
+    const pileOn = (side) => ({
+        tap: phone,
+        away: side < firstShown || side > lastShown,
+        picked: pickedRef,
+    });
 
     // One page of the folder on a computer. A design without another beside it
     // has its notes there, on the page that has the contents list in the small
@@ -2826,17 +3102,23 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
         if (side === CONTENTS_PAGE) {
             return (
                 <span className="folder-viewer-notes">
-                    <ViewerText item={stack.items[last]} index={last} count={count} />
-                    {between ? <SmallPage contents><PageContents items={stack.items} /></SmallPage> : null}
+                    <ViewerText item={stack.items[last]} place={placeOf(stack, last)} />
+                    {between ? (
+                        <SmallPage contents>
+                            {indexed ? <PageNotes item={stack.items[last]} /> : <PageContents items={stack.items} />}
+                        </SmallPage>
+                    ) : null}
                 </span>
             );
         }
         const item = stack.items[side];
+        if (item.type === 'index') return renderIndex();
         const shown = side >= firstShown && side <= lastShown;
         const words = renderWords(side);
         if (side === last && count % 2) {
             return (
                 <span className="folder-viewer-phone" data-item={side}>
+                    {renderNumber(side)}
                     {words}
                     <span className="folder-viewer-phone-photo">
                         <ViewerMount
@@ -2845,6 +3127,8 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
                             load={loaded.has(side)}
                             thin={isBare(stack, spread)}
                             moving={flying}
+                            closing={phase === 'closing'}
+                            pile={pileOn(side)}
                         />
                     </span>
                 </span>
@@ -2855,17 +3139,28 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
             <SpreadPage
                 item={item}
                 index={side}
-                count={count}
                 geo={geo}
+                numbered={paged}
                 load={loaded.has(side)}
                 moving={flying}
+                closing={phase === 'closing'}
+                pile={{ ...pileOn(side), onPicked: () => putCardAway(which) }}
                 shown={shown}
                 open={cardsUp[which]}
                 onToggle={onCardToggle(which)}
             >
+                {renderNumber(side)}
                 {words}
             </SpreadPage>
         );
+    };
+
+    // The same function for a page every time, or its card would measure again.
+    const hearWords = (side) => {
+        hearersRef.current[side] ??= (tall) => {
+            setPhoneWords((prev) => (prev[side] === tall ? prev : { ...prev, [side]: tall }));
+        };
+        return hearersRef.current[side];
     };
 
     // One page of the folder, where both hold a design.
@@ -2873,18 +3168,47 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
         if (side == null) return null;
         if (spread) return renderSpreadSide(side);
         if (side === CONTENTS_PAGE) {
-            return <SmallPage contents stays><PageContents items={stack.items} /></SmallPage>;
+            return (
+                <SmallPage contents stays>
+                    {indexed ? <PageNotes item={stack.items[count - 1]} /> : <PageContents items={stack.items} />}
+                </SmallPage>
+            );
         }
         const item = stack.items[side];
+        if (item.type === 'index') return renderIndex();
+        const wordsH = phoneWords[side];
+        const flat = paged && item.type !== 'pile';
+        const below = flat && isUnderNumber(itemImages(item), geo, 0, wordsH);
+        const belowUp = flat && isUnderNumber(itemImages(item), geo, 1, wordsH);
+        const box = viewerPhoneBox(geo, item.type === 'pile' ? 0 : notesLift, wordsH, { below, belowUp });
+        // The card pushes the polaroids up as far as it comes. As the folder closes
+        // it goes away, and they are back in their places when it lies there small.
+        const pile = pileOn(side);
+        if (item.type === 'pile' && notesLift > 0 && phase !== 'closing') {
+            pile.floor = viewerPhoneBox(geo, notesLift, wordsH).areaH / pileSize(box.areaW, box.areaH).w;
+        }
+        pile.onPicked = () => setNotes(0);
         return (
-            <span className={`folder-viewer-phone${side === index ? ' is-current' : ''}`} data-item={side}>
+            <span
+                className={`folder-viewer-phone${side === index ? ' is-current' : ''}`}
+                data-item={side}
+                style={{ '--card-h': `${box.cardH}px` }}
+            >
+                {renderNumber(side)}
                 {spreadOf(side) === spreadOf(index) ? renderWords(side) : null}
-                <span className="folder-viewer-phone-photo">
-                    <ViewerMount item={item} geo={geo} load={loaded.has(side)} box={viewerPhoneBox(geo, notesLift)} moving={flying} />
+                <span
+                    className={[
+                        'folder-viewer-phone-photo',
+                        below ? 'is-below-number' : '',
+                        belowUp ? 'stays-below' : '',
+                    ].filter(Boolean).join(' ')}
+                >
+                    <ViewerMount item={item} geo={geo} load={loaded.has(side)} box={box} moving={flying} closing={phase === 'closing'} pile={pile} />
                 </span>
                 <NotesCard
                     item={item}
                     open={notesLift > 0.5}
+                    onWords={hearWords(side)}
                     onToggle={onNotesToggle}
                     onPointerDown={onNotesPointerDown}
                     onPointerMove={onNotesPointerMove}
@@ -2905,11 +3229,12 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
         return {
             front: (
                 <>
-                    <ViewerMount item={stack.items[leaf]} geo={geo} load={loaded.has(leaf)} moving={flying} />
+                    {renderNumber(leaf)}
+                    <ViewerMount item={stack.items[leaf]} geo={geo} load={loaded.has(leaf)} moving={flying} closing={phase === 'closing'} pile={pileOn(leaf)} />
                     {leaf === index ? renderWords(leaf) : null}
                 </>
             ),
-            back: next ? <ViewerText item={next} index={leaf + 1} count={count} /> : null,
+            back: next ? <ViewerText item={next} place={placeOf(stack, leaf + 1)} /> : null,
         };
     };
 
@@ -2917,9 +3242,11 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
         if (!paired) {
             return (
                 <span className="design-file-sheet is-text">
-                    <ViewerText item={stack.items[0]} index={0} count={count} />
+                    <ViewerText item={stack.items[0]} place={placeOf(stack, 0)} />
                     {between && index === 0 ? (
-                        <SmallPage contents><PageContents items={stack.items} /></SmallPage>
+                        <SmallPage contents>
+                            {stack.index ? <IndexPage rows={indexRows(stack)} still /> : <PageContents items={stack.items} />}
+                        </SmallPage>
                     ) : null}
                 </span>
             );
@@ -2951,10 +3278,9 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
             style={geo.single ? {
                 '--lift': String(notesLift),
                 '--peek': `${Math.round(geo.vw * 0.125)}px`,
-                '--card-h': `${Math.round(geo.h * 0.95 * 0.6)}px`,
             } : undefined}
         >
-            <div className="folder-viewer-backdrop" onClick={close} />
+            <div className="folder-viewer-backdrop" onClick={stepBack} />
             <span
                 className="design-file folder-viewer-file"
                 ref={fileRef}
@@ -3008,7 +3334,7 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
                             <span className="design-file-typed">
                                 <span>Design Work</span>
                                 <span>File No. {number}</span>
-                                <span>Contents: {count} {count === 1 ? 'item' : 'items'}</span>
+                                <span>Contents: {designCount(stack)} {designCount(stack) === 1 ? 'item' : 'items'}</span>
                             </span>
                             {/* On a phone the cover stays open. Elsewhere it is next seen when the
                                 folder closes, so the stamp can wait until this lies still. */}
@@ -3081,7 +3407,7 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
                 ×
             </button>
             <span className="folder-viewer-sr" aria-live="polite">
-                {`${shownNames}, ${shownItems} of ${count}`}
+                {`${shownNames}, ${shownItems} of ${pageTotal(stack)}`}
             </span>
         </div>
     );
@@ -3089,10 +3415,11 @@ function FolderViewer({ stack, stackIndex, startIndex, from, wasOpen, phone, red
 
 const GraffitiGallery = () => {
     const navigate = useNavigate();
-    const stacks = designStacks;
     const uprightPhone = useScreen(UPRIGHT_PHONE);
     const sidewaysPhone = useScreen(SIDEWAYS_PHONE);
     const phone = uprightPhone || sidewaysPhone;
+    const oneByOne = phone && !uprightPhone;
+    const stacks = oneByOne ? foldersOneByOne : folders;
     const foldersRef = useRef([]);
 
     const [openStack, setOpenStack] = useState(null);
@@ -3568,10 +3895,10 @@ const GraffitiGallery = () => {
         if (!stack || preloadedRef.current.has(stackIndex)) return;
         const images = [];
         stack.items.forEach((item) => {
-            itemImages(item).forEach((image) => {
+            (item.prints || itemImages(item)).flatMap(({ page, src }) => (page ? [page, src] : [src])).forEach((src) => {
                 const preload = new Image();
                 preload.decoding = 'async';
-                preload.src = image.src;
+                preload.src = src;
                 decodeImage(preload);
                 images.push(preload);
             });
@@ -3926,7 +4253,7 @@ const GraffitiGallery = () => {
         buttonsRef.current[stackIndex]?.querySelector('.design-file-pages')?.offsetTop || 0
     );
 
-    const openViewer = (stackIndex, itemIndex, imgBox, stageBox, wasOpen) => {
+    const openViewer = (stackIndex, itemIndex, imgBox, stageBox, wasOpen, goTo = null) => {
         const stack = stacks[stackIndex];
         if (isOpen || viewerOpen || !stack?.items[itemIndex]) return;
         preloadStack(stackIndex);
@@ -3934,6 +4261,7 @@ const GraffitiGallery = () => {
             stackIndex,
             index: itemIndex,
             from: stageBox && { ...stageBox, edge: folderEdge(stackIndex) },
+            goTo,
             wasOpen: Boolean(wasOpen),
             back: '',
         });
@@ -3950,7 +4278,7 @@ const GraffitiGallery = () => {
 
     const smallPhotoRect = (itemIndex) => {
         const button = viewer ? buttonsRef.current[viewer.stackIndex] : null;
-        const prints = button?.querySelector(`[data-item="${itemIndex}"] .design-file-prints`);
+        const prints = button?.querySelector(`[data-item="${itemIndex}"] :is(.design-file-prints, .design-pile)`);
         return prints ? prints.getBoundingClientRect() : null;
     };
 
@@ -4180,6 +4508,7 @@ const GraffitiGallery = () => {
                     stack={stacks[viewer.stackIndex]}
                     stackIndex={viewer.stackIndex}
                     startIndex={viewer.index}
+                    goTo={viewer.goTo}
                     from={viewer.from}
                     wasOpen={viewer.wasOpen}
                     phone={phone}

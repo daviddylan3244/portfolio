@@ -4,6 +4,7 @@ const sharp = require('sharp');
 
 const LONG_EDGE = 900;
 const JPEG_QUALITY = 82;
+const POLAROID_WIDTH = 340;
 
 const root = path.join(__dirname, '..');
 const publicDir = path.join(root, 'public');
@@ -13,6 +14,9 @@ const stacksPath = path.join(root, 'src', 'data', 'design-stacks.json');
 const pageSrc = (src) => src
   .replace(/^\/Product-design\//, '/Product-design/pages/')
   .replace(/\.[^./]+$/, '.jpg');
+
+// Keep in sync with polaroidSrc in GraffitiGallery.js.
+const polaroidSrc = (src) => pageSrc(src).replace('/Product-design/pages/', '/Product-design/polaroids/');
 
 const toDisk = (src) => path.join(publicDir, ...src.split('/').filter(Boolean));
 
@@ -34,6 +38,16 @@ function listSources() {
     });
   });
   return [...sources];
+}
+
+// Designs that follow each other under one title lie on one page as polaroids. Thin
+// lines come out dotted when a big picture is drawn that small, so they get their own.
+function listPolaroids() {
+  const stacks = JSON.parse(fs.readFileSync(stacksPath, 'utf8'));
+  return stacks.flatMap(({ items }) => items
+    .filter((item, i) => item.type === 'image' && item.title
+      && [items[i - 1], items[i + 1]].some((next) => next?.type === 'image' && next.title === item.title))
+    .map((item) => item.src));
 }
 
 function isFresh(input, output) {
@@ -63,6 +77,18 @@ async function main() {
       written += 1;
     }
     bytes += fs.statSync(output).size;
+  }
+  for (const src of listPolaroids()) {
+    const input = toDisk(src);
+    const output = toDisk(polaroidSrc(src));
+    if (!isFresh(input, output)) {
+      fs.mkdirSync(path.dirname(output), { recursive: true });
+      await sharp(input)
+        .flatten({ background: '#ffffff' })
+        .resize({ width: POLAROID_WIDTH })
+        .jpeg({ quality: 88, chromaSubsampling: '4:4:4' })
+        .toFile(output);
+    }
   }
   console.log(
     `design pages: ${written} written, ${sources.length - written} reused, `

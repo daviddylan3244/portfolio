@@ -1,17 +1,132 @@
-import React from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import DarkroomTimer from './DarkroomTimer';
+import { clearCart, removeFromCart, useCart } from '../utils/cart';
+import { createDarkroom } from '../utils/darkroomScene';
+import { itemFor } from '../utils/storeItems';
+import { askForLinks } from '../utils/unlock';
 import '../styles/Header.css';
 import '../styles/Transitions.css';
 import '../styles/Store.css';
 
+const dollars = (amount) => (Number.isInteger(amount) ? `$${amount}` : `$${amount.toFixed(2)}`);
+
+// With nothing in the cart one strip of paper comes in, from the other side, and says so.
+const EMPTY = [{ id: 'empty', note: true }];
+
+// True a little longer than what it is given: until it has faded (Store.css, is-gone).
+const FADE_MS = 400;
+const useStays = (here) => {
+  const [stays, setStays] = useState(here);
+  useEffect(() => {
+    const timer = setTimeout(() => setStays(here), here ? 0 : FADE_MS);
+    return () => clearTimeout(timer);
+  }, [here]);
+  return here || stays;
+};
+
+// The strip of tape on the lower edge of a print. A photo's file is on the site, the
+// link to any other one comes with the right code.
+function Tape({ item, link, lit, onRemove }) {
+  const price = dollars(item.price);
+  const file = item.download || (link && { href: link, name: '' });
+  return (
+    <li className="tape" data-good={item.id}>
+      <div className="tape-words">
+        {/* If a long name needs two lines, the price stays with its last word. */}
+        <b>
+          {item.title}{'\u00a0'}
+          {item.crossedOut ? <s>{price}</s> : <em>{price}</em>}
+        </b>
+        <span>
+          <small>{item.kind}</small>
+          {lit ? null : (
+            <button type="button" aria-label={`Remove ${item.title}`} onClick={() => onRemove(item.id)}>×</button>
+          )}
+        </span>
+        {lit && file ? (
+          <a className="tape-get" href={file.href} download={file.name}>
+            Download
+          </a>
+        ) : null}
+      </div>
+    </li>
+  );
+}
+
+// The store is a darkroom. What is in the cart comes in as blank paper on the line
+// and develops under the red light; the right code turns the white one on.
 function Store() {
   const navigate = useNavigate();
+  const ids = useCart();
+  const goods = useMemo(() => ids.map(itemFor).filter(Boolean), [ids]);
+  const some = goods.length > 0;
+  const timerStays = useStays(some);
+  const [lit, setLit] = useState(false);
+  const [links, setLinks] = useState({});
+  const stageRef = useRef(null);
+  const roomRef = useRef(null);
+
+  useLayoutEffect(() => {
+    const room = createDarkroom(stageRef.current, {
+      still: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    });
+    roomRef.current = room;
+    room.start();
+    return () => {
+      room.destroy();
+      roomRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    roomRef.current.setGoods(some ? goods.map(({ id, picture }) => ({
+      id,
+      src: picture.src,
+      aspect: picture.width / picture.height,
+    })) : EMPTY);
+  }, [goods, some]);
+
+  const onRemove = (id) => {
+    roomRef.current.take(id);
+    removeFromCart(id);
+  };
+
+  const onClear = () => {
+    goods.forEach(({ id }) => roomRef.current.take(id));
+    clearCart();
+  };
+
+  // Only the server knows the code.
+  const onTry = async (code) => {
+    const notOnSite = goods.filter((item) => !item.download).map((item) => item.id);
+    const { result, links: found } = await askForLinks(code, notOnSite);
+    if (result === 'right') {
+      setLinks(found);
+      setLit(true);
+      roomRef.current?.turnOn();
+    }
+    return result;
+  };
 
   return (
-    <div className="page-transition" style={{ backgroundColor: 'transparent', minHeight: '100vh', color: 'white' }}>
+    <div className={`page-transition store-page${lit ? ' is-lit' : ''}`} ref={stageRef}>
+      <div className="darkroom-wall" />
+      <ul className="darkroom-goods" aria-label="Your cart">
+        {/* in the order they hang: the first one added comes first */}
+        {[...goods].reverse().map((item) => (
+          <Tape key={item.id} item={item} link={links[item.id]} lit={lit} onRemove={onRemove} />
+        ))}
+        {some ? null : (
+          <li className="tape-note" data-good="empty">
+            <div className="tape-words">You have nothing in your cart</div>
+          </li>
+        )}
+      </ul>
+
       <div className="header-container">
         <div className="header-nav">
-          <button 
+          <button
             className="header-button"
             onClick={() => navigate('/portfolio')}
           >
@@ -19,41 +134,30 @@ function Store() {
           </button>
           <button className="header-button">Store</button>
         </div>
-        <span 
+        <span
           className="header-logo"
           onClick={() => navigate('/')}
         >
-          RETURN HOME
+          Return Home
         </span>
+        <button
+          type="button"
+          className={`clear-cart${some ? '' : ' is-gone'}`}
+          aria-label="Clear cart"
+          disabled={!some}
+          onClick={onClear}
+        >
+          <span>Clear</span>
+          <span>cart</span>
+          <i />
+        </button>
       </div>
-      <div style={{ 
-        display: 'flex', 
-        justifyContent: 'center', 
-        alignItems: 'center', 
-        minHeight: '80vh',
-        fontFamily: 'Special Elite, monospace'
-      }}>
-        <div style={{ 
-          fontSize: 'clamp(1.5rem, 8vw, 2.5rem)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          flexWrap: 'wrap',
-          gap: '4px',
-          maxWidth: '100%',
-          padding: '0 1rem',
-          textAlign: 'center'
-        }}>
-          <span>Coming Soon</span>
-          <div style={{ display: 'inline-flex', marginLeft: '8px' }}>
-            <span className="dot-1">.</span>
-            <span className="dot-2">.</span>
-            <span className="dot-3">.</span>
-          </div>
-        </div>
-      </div>
+
+      {timerStays ? <DarkroomTimer lit={lit} gone={!some} onTry={onTry} /> : null}
+      <div className="darkroom-night" />
+      <div className="darkroom-safe" />
     </div>
   );
 }
 
-export default Store; 
+export default Store;

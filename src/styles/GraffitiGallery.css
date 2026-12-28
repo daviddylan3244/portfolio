@@ -405,7 +405,7 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
 }
 
 .design-file-clip-box + .design-file-print {
-    margin-top: 3.5%;
+    margin-top: 7%;
 }
 
 .design-file-clip-box > .design-file-print,
@@ -453,7 +453,7 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
 }
 
 .design-file-print + .design-file-print {
-    margin-top: 3.5%;
+    margin-top: 7%;
 }
 
 .design-file-print img {
@@ -727,8 +727,9 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
     touch-action: manipulation;
 }
 
+/* No arrow where there is no page. A tap there still does nothing. */
 .design-file-arrow:disabled {
-    opacity: 0.28;
+    opacity: 0;
     cursor: default;
 }
 
@@ -1591,7 +1592,9 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
     opacity: 0;
 }
 
-.folder-viewer-arrow:disabled {
+/* No arrow where there is no page. A click there still does nothing. */
+.folder-viewer.is-ready .folder-viewer-arrow:disabled {
+    opacity: 0;
     cursor: default;
 }
 
@@ -1700,13 +1703,6 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
     padding: 0 calc(var(--w) * 0.045);
     font-size: clamp(11px, calc(var(--w) * 0.026), 16px);
     cursor: pointer;
-}
-
-.folder-viewer-card-item {
-    flex: none;
-    color: var(--file-ink-soft);
-    font: 400 0.9em/1 var(--file-font-body);
-    letter-spacing: 0;
 }
 
 .folder-viewer.is-spread .folder-viewer-card-chev {
@@ -1885,7 +1881,12 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
         height 0.45s cubic-bezier(0.22, 0.8, 0.24, 1);
 }
 
+.folder-viewer.is-single .folder-viewer-stack {
+    transition: gap 0.45s cubic-bezier(0.22, 0.8, 0.24, 1);
+}
+
 .folder-viewer.is-single.is-notes-dragging .folder-viewer-print,
+.folder-viewer.is-single.is-notes-dragging .folder-viewer-stack,
 .folder-viewer.is-single.is-notes-dragging .design-file-clip-box {
     transition: none;
 }
@@ -2148,6 +2149,7 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
     }
 
     .folder-viewer.is-single .folder-viewer-print,
+    .folder-viewer.is-single .folder-viewer-stack,
     .folder-viewer.is-single .design-file-clip-box,
     .folder-viewer.is-spread .folder-viewer-phone-photo,
     .folder-viewer .folder-viewer-card,

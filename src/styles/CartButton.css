@@ -1,0 +1,37 @@
+/* The add to cart button from add-to-cart-dashes.html. Only --size and the colors are set where it is used,
+   and the mouse stays the normal hand: the arrow that came with it is gone. */
+.cart-dash{--size:216px;--ink:#08090c;--paper:#fff;--u:calc(var(--size)/376);--ease:cubic-bezier(.6,0,.1,1);
+  position:relative;display:block;flex:none;box-sizing:border-box;width:var(--size);height:var(--size);margin:0;padding:0;border:0;background:none;
+  -webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation;
+  cursor:pointer}
+.cart-dash:focus-visible{outline:3px solid var(--ink);outline-offset:6px;border-radius:20%}
+
+.cart-dash-ring{position:absolute;inset:0;width:100%;height:100%;overflow:visible;fill:none;stroke:var(--ink);stroke-width:11;stroke-linecap:round;
+  stroke-dasharray:1.7 2.3;stroke-dashoffset:0;transition:stroke-dashoffset 600ms var(--ease),stroke-dasharray 380ms var(--ease)}
+.cart-dash.is-on .cart-dash-ring{stroke-dashoffset:-32;stroke-dasharray:4 0}
+
+.cart-dash-tile{position:absolute;inset:calc(48*var(--u));transition:transform 260ms cubic-bezier(.3,1.5,.5,1);will-change:transform}
+.cart-dash:active .cart-dash-tile{transform:scale(.95);transition-duration:90ms}
+
+/* Two faces, white and black, carry the same mark, so the color flips exactly at the edge of the fill */
+.cart-dash-face{position:absolute;inset:0;border-radius:calc(40*var(--u));overflow:hidden}
+.cart-dash-white{background:var(--paper);color:var(--ink);box-shadow:inset 0 0 0 calc(15*var(--u)) var(--ink)}
+.cart-dash-black{background:var(--ink);color:var(--paper);clip-path:circle(0% at 50% 50%);transition:clip-path 520ms var(--ease) 160ms}
+.cart-dash.is-on .cart-dash-black{clip-path:circle(75% at 50% 50%)}
+
+/* The mark: one long bar and two half bars that slide together. Nothing stretches, so the ends stay round */
+.cart-dash-face i{position:absolute;left:50%;top:50%;width:calc(145*var(--u));height:calc(18*var(--u));margin:calc(-9*var(--u)) 0 0 calc(-72.5*var(--u));
+  border-radius:99px;background:currentColor;will-change:transform;
+  transform:translate(0%,0%) rotate(0deg);transition:transform 480ms var(--ease) 200ms}
+.cart-dash-face i+i{width:calc(82*var(--u));margin-left:calc(-41*var(--u));transform:translate(0%,0%) rotate(90deg) translateX(-38.41%)}
+.cart-dash-face i+i+i{transform:translate(0%,0%) rotate(90deg) translateX(38.41%)}
+.cart-dash.is-on .cart-dash-face i{transform:translate(15.72%,-3.33%) rotate(-50deg)}
+.cart-dash.is-on .cart-dash-face i+i{transform:translate(-49.51%,141.11%) rotate(45deg) translateX(0%)}
+
+/* The words beside it (cartLine.js). Their font and color are set where it is used. */
+.cart-line{position:absolute;top:50%;right:calc(100% + 12px);display:grid;justify-items:end;white-space:pre;pointer-events:none;
+  transform:translateY(calc(-50% + var(--line-y,0px)))}
+.cart-line-words{grid-area:1/1}
+.cart-line-letter{display:inline-flex;justify-content:center;will-change:transform,opacity}
+
+@media(prefers-reduced-motion:reduce){.cart-dash *{transition:none!important}}
