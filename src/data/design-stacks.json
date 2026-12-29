@@ -140,7 +140,7 @@
         "title": "Photo Sorter",
         "date": "",
         "description": "I designed this app out of a real need to automate my file sorting. It reads photo metadata to sort by date, camera, and lens, and asks for any missing details. It works offline, makes a locked backup, and never deletes a photo.",
-        "cart": "photo-sorter",
+        "cart": ["photo-sorter", "photo-sorter-mac"],
         "prints": [
           {
             "alt": "The Photo Sorter window in the middle of sorting 44 photos",

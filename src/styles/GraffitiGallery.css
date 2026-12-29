@@ -434,11 +434,16 @@ html[data-amleth-input="keyboard"] .design-stack:focus .design-file-stage {
     margin-bottom: 9%;
 }
 
+/* A tall print leaves some room above its title. Any other is in the middle. */
 .design-file-prints {
+    --room: calc(var(--w) * 0.05);
+    --tall: min(100cqw / var(--stack-aspect), 100cqh - var(--room));
+    position: relative;
+    top: min(0px, (100cqh - var(--tall)) / 2 - var(--room));
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    width: min(100cqw, calc(100cqh * var(--stack-aspect)));
+    width: calc(var(--tall) * var(--stack-aspect));
 }
 
 .design-file-print {

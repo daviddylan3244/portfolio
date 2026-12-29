@@ -9,7 +9,10 @@ import captions from '../data/design-captions.json';
 import { layPile } from '../utils/pileLayout';
 import { createTextReveal, setDescriptionText } from '../utils/textReveal';
 import { SIDEWAYS_PHONE, notch } from '../utils/pastNotch';
+import { isInCart, removeFromCart } from '../utils/cart';
+import { itemFor } from '../utils/storeItems';
 import CartButton from './CartButton';
+import PencilChoice from './PencilChoice';
 import { IndexPage, PageNumber, Pile, pileSize, whenDrawable } from './FolderPages';
 
 const CLOSE_MS = 450;
@@ -2043,21 +2046,66 @@ const viewerSpreadBox = (geo, item, wordsH, numbered) => {
     };
 };
 
-// Under the words of a design, on the right: the graphic that puts it in the cart.
-// It neither turns nor closes the page.
+// The version that is picked at first: the one in the cart, else the last one that
+// was picked, else the one for this computer. A phone gets the one for Windows.
+const OWN_COMPUTER = /Macintosh/.test(navigator.userAgent) && !navigator.maxTouchPoints
+    ? 'Mac'
+    : 'Windows';
+const lastPicked = new Map();
+const pickedAtFirst = (ids) => (
+    ids.find(isInCart)
+    || lastPicked.get(ids[0])
+    || ids.find((id) => itemFor(id).kind === OWN_COMPUTER)
+    || ids[0]
+);
+
+// Up to this width the foot has no room for the names beside "Windows version added".
+// Keep in sync with FolderPages.css.
+const FOOT_NARROW_PX = 342;
+
+// Under the words of a design. On the right the graphic that puts it in the cart, on
+// the left the names of its versions, if it has more than one. Nothing here turns or
+// closes the page.
 function ItemFoot({ item, footRef, tabIndex }) {
     const ownRef = useRef(null);
     const ref = footRef || ownRef;
+    const cartRef = useRef(null);
+    const [picked, setPicked] = useState(() => pickedAtFirst(item.cart));
+    const { title, kind } = itemFor(picked);
+    const versions = item.cart.length > 1 ? item.cart.map(itemFor) : [];
+    const pick = (name) => {
+        const { id } = versions.find((version) => version.kind === name);
+        if (id === picked) return;
+        // The other one leaves the cart, as with a press on the graphic. In a narrow
+        // foot it leaves without words, or the names would make way for them.
+        if (isInCart(picked)) {
+            if (ref.current.offsetWidth > FOOT_NARROW_PX) cartRef.current.click();
+            else removeFromCart(picked);
+        }
+        lastPicked.set(item.cart[0], id);
+        setPicked(id);
+    };
     const wordsNear = () => [
         ...ref.current.parentNode.querySelectorAll('.folder-viewer-desc-words'),
     ];
     return (
         <span className="folder-viewer-card-foot" ref={ref}>
+            {versions.length ? (
+                <PencilChoice
+                    label={`${title} for`}
+                    words={versions.map((version) => version.kind)}
+                    picked={kind}
+                    onPick={pick}
+                    tabIndex={tabIndex}
+                />
+            ) : null}
             <CartButton
-                id={item.cart}
-                title={itemCopy(item).title}
+                id={picked}
+                title={versions.length ? `${title} for ${kind}` : title}
                 tabIndex={tabIndex}
                 wordsNear={wordsNear}
+                added={versions.length ? `${kind} version added` : undefined}
+                buttonRef={cartRef}
             />
         </span>
     );

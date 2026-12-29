@@ -18,6 +18,10 @@ export const SECTIONS = [
     },
 ];
 
+// Once a section has the photos it needs, it takes turns with the other rows: one
+// photo in this many is for a section.
+const TURNS = 6;
+
 export const hasSection = (row) => row >= 0 && row < SECTIONS.length;
 
 // Works like one deck. Row says who is asking.
@@ -36,17 +40,28 @@ export function createSectionDecks(numbers, placeOf) {
     );
     const deckOf = (number) => (owner.has(number) ? sections[owner.get(number)] : rest);
     const deckFor = (row) => (hasSection(row) ? sections[row] : rest);
+    let turn = 0;
 
     return {
         take: (row, isReady, wish) => deckFor(row).take(isReady, wish),
         putBack: (number, seen) => deckOf(number).putBack(number, seen),
-        // The photos of the first rows are loaded first.
-        first: (test, within) => {
-            for (const deck of sections) {
-                const number = deck.first(test);
-                if (number !== null) return number;
-            }
-            return rest.first(test, within);
+        // The next photo to load. A section comes first until this many of its photos
+        // are ready or on their way, and never keeps the other rows waiting for more.
+        first: (test, within, ready) => {
+            const ofSections = (when = () => true) => {
+                for (const deck of sections) {
+                    const number = when(deck) ? deck.first(test) : null;
+                    if (number !== null) return number;
+                }
+                return null;
+            };
+            const runsLow = (deck) => (
+                deck.count((number) => !test(number), ready) < ready
+            );
+            turn = (turn + 1) % TURNS;
+            const number = ofSections(turn ? runsLow : undefined);
+            if (number !== null) return number;
+            return rest.first(test, within) ?? ofSections();
         },
         count: (test, most, row = SECTIONS.length) => deckFor(row).count(test, most),
         remember: (unseen, seen) => {

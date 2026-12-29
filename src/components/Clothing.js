@@ -909,6 +909,16 @@ function Clothing() {
         // window in that time is caught up on afterwards.
         let layoutHeld = false;
         let resizeMissed = false;
+        // How the page was held when the rows got their size, and how big it was
+        // when the opened photo got its place.
+        let rowsMadeFor = '';
+        let viewerMadeFor = '';
+        const howHeld = () => [
+            window.innerWidth < MOBILE_BREAKPOINT_PX,
+            window.innerWidth > window.innerHeight,
+            phoneIsSideways(),
+        ].join();
+        const pageSize = () => `${window.innerWidth} ${Math.round(viewHeight())}`;
         let deferredFlyers = [];
         let streamOriginY = 0;
         let viewOriginX = 0;
@@ -1016,6 +1026,7 @@ function Clothing() {
         };
 
         const applyLayoutMetrics = () => {
+            rowsMadeFor = howHeld();
             const mobile = window.innerWidth < MOBILE_BREAKPOINT_PX;
             viewportWidth = mobile
                 ? layoutWidth
@@ -1264,7 +1275,9 @@ function Clothing() {
         const loader = createPhotoLoader({
             nextPhoto: (isWanted) => {
                 const onPhone = window.innerWidth < MOBILE_BREAKPOINT_PX;
-                const number = deck.first(isWanted, onPhone ? PHONE_LOAD_AHEAD : undefined);
+                // A row that drifts in starts with a few photos, any other needs them all.
+                const ready = introPlan.size ? INTRO_PHOTOS + 2 : photosAcross();
+                const number = deck.first(isWanted, onPhone ? PHONE_LOAD_AHEAD : undefined, ready);
                 return number === null ? null : PHOTO_BY_NUMBER.get(number);
             },
             places: () => (bigPhotoLoads() ? LOAD_AT_ONCE_WHILE_OPENING : LOAD_AT_ONCE),
@@ -2304,8 +2317,9 @@ function Clothing() {
             if (fineHover) syncHover(true);
         };
 
-        const finishViewer = () => {
+        const finishViewer = (atOnce = false) => {
             if (!viewer) return;
+            if (postCloseFrame) cancelAnimationFrame(postCloseFrame);
             const slot = viewer.slot;
             const revealHome = !viewer.handedOff
                 && homeTileStillThere(slot, viewer.shownKey, viewer.tileGone);
@@ -2367,6 +2381,11 @@ function Clothing() {
                 if (resizeMissed) relayoutPage();
                 syncPlayback();
             };
+            if (atOnce) {
+                hidePanelInstantly();
+                settle();
+                return;
+            }
             const later = typeof requestIdleCallback === 'function'
                 ? (fn) => requestIdleCallback(fn, { timeout: 280 })
                 : (fn) => window.setTimeout(fn, 80);
@@ -2569,12 +2588,15 @@ function Clothing() {
             }
         };
 
-        const openViewer = (slot) => {
+        // At once: the photo is there right away, without growing out of its row.
+        const openViewer = (slot, atOnce = false) => {
             const spec = slot && slot.spec;
             if (viewer || !spec) return;
 
             const now = performance.now();
+            const startedAt = atOnce ? now - transitionMs : now;
             lockScroll();
+            viewerMadeFor = pageSize();
             cacheStreamOrigin();
             const layout = layoutViewer(spec, slot);
             const from = poseFromThumb(liveThumb(slot), layout);
@@ -2587,22 +2609,22 @@ function Clothing() {
                 spec,
                 shownKey: photoKey(spec),
                 phase: 'opening',
-                t0: now,
+                t0: startedAt,
                 duration: transitionMs,
                 from,
                 to,
-                openTo: opening.pose,
-                needsSlide: opening.slide,
+                openTo: atOnce ? to : opening.pose,
+                needsSlide: opening.slide && !atOnce,
                 slideT0: 0,
                 pose: from,
                 layout,
                 hiddenRows: hiddenRowsFor(layout),
-                tileGone: false,
+                tileGone: !slot.strip,
                 closeExitRight: false,
                 homeThumbWidth: slot.width,
                 homeRow: slot.row,
                 rowMotion: 'in',
-                rowT0: now,
+                rowT0: startedAt,
                 rowWait: 0,
                 rowAmount: 0,
                 thumbOpacity: 0,
@@ -2652,6 +2674,7 @@ function Clothing() {
             } else {
                 armLarge(activeFlyer, spec);
             }
+            if (atOnce) advanceViewer(now);
             closeBtn.focus({ preventScroll: true });
         };
 
@@ -3197,9 +3220,15 @@ function Clothing() {
             introLookedAt = now;
             const late = introElapsed - introSchedule[0].at > INTRO_LATE_SECONDS;
             const needed = INTRO_PHOTOS * (introTogether ? introSchedule.length : 1);
+            // Every row goes by its own photos, so none waits for those of another.
+            const isReady = (row) => {
+                const least = hasSection(row) ? INTRO_PHOTOS : needed;
+                return deck.count(isLoaded, least, row) >= least;
+            };
             const enough = late || (
-                deck.count(isLoaded, needed) >= needed
-                && deck.count(isLoaded, INTRO_PHOTOS, 0) >= INTRO_PHOTOS
+                introTogether
+                    ? introSchedule.every((item) => isReady(item.index))
+                    : isReady(introSchedule[0].index)
             );
             do {
                 const { index, at, wait = 0 } = introSchedule[0];
@@ -3788,7 +3817,7 @@ function Clothing() {
 
         // Park the white frame one gap under the pinned header. Scroll and
         // visualViewport events from Safari's toolbar must not cancel it.
-        const scrollOpenedBandIntoView = (frameEl, gapAbove) => {
+        const scrollOpenedBandIntoView = (frameEl, gapAbove, atOnce = false) => {
             if (window.innerWidth >= MOBILE_BREAKPOINT_PX || !frameEl) return;
             cancelMobileOpenScroll();
             const gap = Math.max(0, gapAbove || 0);
@@ -3796,7 +3825,7 @@ function Clothing() {
             const wantedTop = () => chromeBottomPx() + gap - 2;
             const frameTop = frameEl.getBoundingClientRect().top;
             const delta = frameTop - wantedTop();
-            if (Math.abs(delta) <= 1) return;
+            if (Math.abs(delta) <= 1 && !atOnce) return;
             const startY = window.scrollY || window.pageYOffset || 0;
             const targetY = Math.max(0, Math.min(scrollLimit(), startY + delta));
             const settle = () => {
@@ -3810,9 +3839,11 @@ function Clothing() {
                 const y = window.scrollY || window.pageYOffset || 0;
                 window.scrollTo(notch, Math.max(0, Math.min(scrollLimit(), y + fix)));
             };
-            if (Math.abs(targetY - startY) <= 1 || reducedMotion) {
+            if (Math.abs(targetY - startY) <= 1 || reducedMotion || atOnce) {
                 window.scrollTo(notch, targetY);
                 settle();
+                // A phone that has just been turned may still move the page itself.
+                if (atOnce) mobileOpenScroll = { timer: window.setTimeout(settle, 400), touchId: null };
                 return;
             }
             const state = { timer: 0, touchId: openTouchId };
@@ -4281,8 +4312,10 @@ function Clothing() {
             }, copy && !reducedMotion ? GALLERY_TEXT_OUT_MS : 0);
         };
 
-        const toggleGalleryBand = (slot) => {
+        // At once: the photo is there right away, without growing out of its row.
+        const toggleGalleryBand = (slot, atOnce = false) => {
             if (!slot?.el || slot.search || window.innerWidth >= MOBILE_BREAKPOINT_PX) return;
+            const still = reducedMotion || atOnce;
             const key = photoKey(slot.spec);
             if (closingBands.some((band) => band.slot === slot && band.key === key)) return;
             const existing = galleryBands.find((band) => band.slot === slot && band.key === key);
@@ -4318,7 +4351,7 @@ function Clothing() {
             const scale = frame.photoW > 0 ? slot.width / frame.photoW : 1;
             const fromTransform = `translate(${Math.round(slot.x - (frame.frameLeft + frame.border))}px, ${Math.round(rowTop - (bandTop + frame.border))}px) scale(${scale})`;
             photoEl.style.transformOrigin = '0 0';
-            photoEl.style.transform = reducedMotion ? 'none' : fromTransform;
+            photoEl.style.transform = still ? 'none' : fromTransform;
             section.append(bandEl);
             const copy = document.createElement('div');
             copy.className = 'stream-search-copy';
@@ -4364,16 +4397,20 @@ function Clothing() {
                 closeGalleryBand(band, 'photo');
             });
             copy.style.opacity = '0';
-            section.classList.add('is-band-slide');
-            placeAllGalleryRows(MOBILE_SEARCH_SLIDE_MS, 'ease');
-            scrollOpenedBandIntoView(bandEl, rowGapPx);
+            if (atOnce) {
+                placeAllGalleryRows();
+            } else {
+                section.classList.add('is-band-slide');
+                placeAllGalleryRows(MOBILE_SEARCH_SLIDE_MS, 'ease');
+            }
+            scrollOpenedBandIntoView(bandEl, rowGapPx, atOnce);
             syncBandLarges();
             window.setTimeout(() => {
                 if (!galleryBands.includes(band) || band.closing) return;
                 copy.style.opacity = '1';
                 startSearchCopyReveal(slot);
-            }, reducedMotion ? 0 : MOBILE_SEARCH_SLIDE_MS);
-            if (!reducedMotion) {
+            }, still ? 0 : MOBILE_SEARCH_SLIDE_MS);
+            if (!still) {
                 window.setTimeout(() => {
                     if (!galleryBands.includes(band) || band.closing) return;
                     photoEl.style.transition = 'transform 300ms ease, box-shadow 300ms ease';
@@ -5545,8 +5582,56 @@ function Clothing() {
         window.addEventListener('touchstart', interruptSearchBandScroll, { passive: true });
         window.addEventListener('touchmove', interruptSearchBandScroll, { passive: true });
 
+        // The photo that is open on the screen, if there is one. Of several in an
+        // upright page it is the one that shows most.
+        const photoOnScreen = () => {
+            if (viewer) return { spec: viewer.spec, slot: viewer.slot, row: viewer.homeRow };
+            const height = Math.max(layoutHeight, window.innerHeight);
+            let found = null;
+            let most = 0;
+            galleryBands.forEach((band) => {
+                if (band.closing) return;
+                const box = band.el.getBoundingClientRect();
+                const shows = Math.min(box.bottom, height) - Math.max(box.top, 0);
+                if (shows <= most) return;
+                found = { spec: band.spec, slot: band.slot, row: band.row };
+                most = shows;
+            });
+            return found;
+        };
+
+        // Opens it again after the page got a new size.
+        const reopenPhoto = ({ spec, slot, row }) => {
+            const inItsRow = slotIsLive(slot) && slot.spec === spec;
+            const home = inItsRow ? slot : {
+                spec,
+                row,
+                el: document.createElement('div'),
+                strip: null,
+                x: 0,
+                width: itemHeight * viewerAspect(spec),
+                aspectRatio: viewerAspect(spec),
+            };
+            growSection(row + lookaheadRows());
+            if (window.innerWidth < MOBILE_BREAKPOINT_PX) {
+                toggleGalleryBand(home, true);
+                return;
+            }
+            // Its row has to be on the screen, so the photo can go home to it. On a
+            // phone it goes to the middle, which leaves more room for the photo.
+            cacheStreamOrigin();
+            const top = rowTopInView(row);
+            const inView = top >= 0 && top + itemHeight <= viewHeight();
+            if (!inView || phoneIsSideways()) {
+                const by = top + (itemHeight - viewHeight()) / 2;
+                window.scrollTo(notch, Math.max(0, pageScroll() + by));
+            }
+            openViewer(home, true);
+        };
+
         // Puts the opened photo and its text in their place for the new size.
         const relayoutViewer = () => {
+            viewerMadeFor = pageSize();
             clipOverlayToHeader();
             viewer.layout = layoutViewer(viewer.spec, viewer.slot);
             viewer.hiddenRows = hiddenRowsFor(viewer.layout);
@@ -5581,15 +5666,24 @@ function Clothing() {
                 relayoutViewer();
                 return;
             }
+            // A phone that is turned with a photo open: the photo is taken down, the
+            // rows get their new size, and it opens again in its new place. All of it
+            // before anything is drawn.
+            const turned = howHeld() !== rowsMadeFor;
+            const open = turned || galleryBands.length ? photoOnScreen() : null;
+            if (viewer && turned) finishViewer(true);
             if (layoutHeld) {
                 resizeMissed = true;
+                if (viewer && viewerMadeFor !== pageSize()) relayoutViewer();
                 return;
             }
+            dismissGalleryBands('resize');
             applyLayoutMetrics();
             allocatedRows = 0;
             if (hoverSlot) dropHover(true);
             fitStream();
             rows.forEach((row, index) => placeRow(index));
+            if (open) reopenPhoto(open);
             mountRange(true);
             if (fineHover) syncHover();
             syncPlayback();

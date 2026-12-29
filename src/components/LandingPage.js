@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import '../styles/LandingPage.css';
 import {
@@ -8,17 +8,12 @@ import {
   SCRAMBLE_EXTRA_MS as EXTRA_SCRAMBLE_MS,
 } from '../utils/decrypt';
 
-const SITE_VERSION = 'v0.9.5';
-
-function useDecryptedText(text, { animate, delay = 0, onComplete }) {
+function useDecryptedText(text, { animate, delay = 0 }) {
   const [display, setDisplay] = useState(animate ? '' : text);
-  const onCompleteRef = useRef(onComplete);
-  onCompleteRef.current = onComplete;
 
   useEffect(() => {
     if (!animate) {
       setDisplay(text);
-      onCompleteRef.current?.();
       return undefined;
     }
 
@@ -32,15 +27,8 @@ function useDecryptedText(text, { animate, delay = 0, onComplete }) {
     });
 
     let rafId;
-    let finished = false;
     let lastOutput = '';
     let startedAt = 0;
-
-    const finish = () => {
-      if (finished) return;
-      finished = true;
-      onCompleteRef.current?.();
-    };
 
     const tick = (now) => {
       const elapsed = now - startedAt;
@@ -64,10 +52,7 @@ function useDecryptedText(text, { animate, delay = 0, onComplete }) {
         setDisplay(output);
       }
 
-      if (settled === queue.length) {
-        finish();
-        return;
-      }
+      if (settled === queue.length) return;
       rafId = requestAnimationFrame(tick);
     };
 
@@ -85,8 +70,8 @@ function useDecryptedText(text, { animate, delay = 0, onComplete }) {
   return display;
 }
 
-function DecryptText({ text, animate, delay, className, onComplete }) {
-  const display = useDecryptedText(text, { animate, delay, onComplete });
+function DecryptText({ text, animate, delay, className }) {
+  const display = useDecryptedText(text, { animate, delay });
 
   return (
     <span className={className ? `decrypt ${className}` : 'decrypt'}>
@@ -107,7 +92,6 @@ function LandingPage() {
   });
 
   const animate = !prefersReducedMotion;
-  const [titleDecoded, setTitleDecoded] = useState(!animate);
 
   const handleTouch = (event) => {
     const element = event.currentTarget;
@@ -130,7 +114,6 @@ function LandingPage() {
               text="daviddylan.digital"
               animate={animate}
               delay={200}
-              onComplete={() => setTitleDecoded(true)}
             />
           </span>
         </div>
@@ -151,18 +134,6 @@ function LandingPage() {
           </button>
         </div>
       </div>
-      <p
-        className={`reconstruction-notice${titleDecoded ? ' is-visible' : ''}`}
-      >
-        **Site Under Reconstruction**
-      </p>
-      <p
-        className={`reconstruction-notice reconstruction-notice-sub${
-          titleDecoded ? ' is-visible' : ''
-        }`}
-      >
-        {`**Initial Prototype Version · ${SITE_VERSION}**`}
-      </p>
     </div>
   );
 }

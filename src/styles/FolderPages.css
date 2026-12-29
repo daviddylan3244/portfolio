@@ -340,6 +340,7 @@
     align-items: center;
     justify-content: flex-end;
     margin-top: 0.45rem;
+    container: pencil-foot / inline-size;
 }
 
 /* An upright phone has just enough room for all the words above the graphic. */
@@ -349,6 +350,55 @@
 
 .folder-viewer-card-foot .cart-dash {
     --size: 44px;
+}
+
+/* The names of its versions, typed, at the other end. The picked one is circled in
+   red grease pencil, thinner than the marks on the photos and also on phones. */
+.pencil-choice {
+    display: flex;
+    gap: 34px;
+    margin-right: auto;
+    padding-left: 12px;
+}
+
+.pencil-word {
+    position: relative;
+    padding: 3px 4px;
+    border: 0;
+    background: none;
+    color: var(--file-ink);
+    font: 400 clamp(13px, calc(var(--w) * 0.028), 17px)/1.2 var(--file-font-type);
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+}
+
+/* Easier to hit than the word alone. */
+.pencil-word::after {
+    content: '';
+    position: absolute;
+    inset: -10px -14px;
+}
+
+.pencil-word .pencil {
+    display: block;
+}
+
+.pencil-word .pencil path {
+    stroke-width: 2.6px;
+}
+
+/* A phone has room for the names or for "Windows version added": they make way as long
+   as it is there. Keep the width in sync with GraffitiGallery.js. */
+@container pencil-foot (max-width: 342px) {
+    .pencil-choice {
+        transition: opacity 0.2s linear;
+    }
+
+    .folder-viewer-card-foot:has(.cart-line-words) .pencil-choice {
+        opacity: 0;
+        pointer-events: none;
+    }
 }
 
 /* "Added to cart", in the writing of the notes, a little smaller on an upright
@@ -373,11 +423,30 @@
     margin: auto 0 -11px;
 }
 
+.folder-viewer-text .pencil-choice {
+    gap: 12px;
+    padding-left: 4px;
+}
+
+/* The longest of the texts takes two lines there. */
+.folder-viewer-text .cart-line {
+    width: 17.2ch;
+    line-height: 1.25;
+    text-align: right;
+    white-space: normal;
+}
+
+.folder-viewer-text .pencil-word::after {
+    inset-inline: -6px;
+}
+
 .folder-viewer-text .folder-viewer-card-foot .cart-dash {
     --size: 40px;
 }
 
 @media (prefers-reduced-motion: reduce) {
+    .pencil-choice,
+    .pencil-word .pencil path,
     .design-pola,
     .design-index-stamp,
     .design-page-no,

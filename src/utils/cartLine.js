@@ -82,15 +82,16 @@ const showLine = (el, text) => {
 
     const words = document.createElement('span');
     words.className = 'cart-line-words';
-    [...text].forEach((char) => {
-        if (char === ' ') {
-            words.append(' ');
-            return;
-        }
-        const box = document.createElement('span');
-        box.className = 'cart-line-letter';
-        box.textContent = char;
-        words.append(box);
+    text.split(' ').forEach((word, i) => {
+        const whole = document.createElement('span');
+        whole.className = 'cart-line-word';
+        [...word].forEach((char) => {
+            const box = document.createElement('span');
+            box.className = 'cart-line-letter';
+            box.textContent = char;
+            whole.append(box);
+        });
+        words.append(i ? ' ' : '', whole);
     });
     el.append(words);
 
@@ -138,12 +139,18 @@ const linesOf = (node) => {
 
 // The words go at the middle of the graphic. Where others are in the way they go
 // to the nearest free height, the same one for both texts.
-const makeWay = (el, nodes) => {
+const makeWay = (el, nodes, added) => {
     el.style.removeProperty('--line-y');
-    el.textContent = REMOVED;
-    const [mine] = linesOf(el);
+    el.textContent = added.length > REMOVED.length ? added : REMOVED;
+    const lines = linesOf(el);
     el.replaceChildren();
-    if (!mine) return;
+    if (!lines.length) return;
+    const mine = {
+        left: Math.min(...lines.map((line) => line.left)),
+        right: Math.max(...lines.map((line) => line.right)),
+        top: lines[0].top,
+        bottom: lines[lines.length - 1].bottom,
+    };
     const others = nodes.flatMap(linesOf).filter((box) => (
         box.right + CLEAR_X_PX > mine.left && box.left - CLEAR_X_PX < mine.right
     ));
@@ -160,7 +167,7 @@ const makeWay = (el, nodes) => {
 };
 
 // wordsNear() gives the elements whose words must stay readable.
-export const sayInCart = (el, on, wordsNear) => {
-    if (!el.childElementCount) makeWay(el, wordsNear());
-    showLine(el, on ? ADDED : REMOVED);
+export const sayInCart = (el, on, wordsNear, added = ADDED) => {
+    if (!el.childElementCount) makeWay(el, wordsNear(), added);
+    showLine(el, on ? added : REMOVED);
 };

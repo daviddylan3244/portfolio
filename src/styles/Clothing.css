@@ -140,6 +140,10 @@ body:has(.clothing-container) {
     cursor: pointer;
 }
 
+.stream-search-clear[hidden] {
+    display: none;
+}
+
 .stream-search-clear:hover,
 .stream-search-clear:focus-visible {
     color: rgba(255, 255, 255, 0.9);
@@ -736,6 +740,10 @@ body:has(.clothing-container) {
     z-index: 90;
 }
 
+.cart-dash.stream-cart.is-corner[hidden] {
+    display: none;
+}
+
 .cart-dash.stream-cart.is-in-band {
     position: absolute;
     z-index: 2;
@@ -773,6 +781,11 @@ body:has(.clothing-container) {
 }
 
 /* Phone search: one framed photo per row, text opening underneath. */
+/* Results from a phone held sideways don't make the upright page wider. */
+.stream-search-board.is-stacked {
+    overflow-x: clip;
+}
+
 .stream-search-board.is-stacked .floating-streams-row {
     overflow: visible;
     contain: none;
@@ -813,12 +826,19 @@ body:has(.clothing-container) {
     transition: top var(--band-slide-ms, 300ms) var(--band-slide-ease, ease);
 }
 
+/* The clip keeps a photo that was opened on a phone held sideways from making
+   the upright page wider. Beside a notch the page is wider on purpose. */
 .stream-mobile-band {
     position: absolute;
     left: 0;
     width: 100%;
     z-index: 3;
+    overflow-x: clip;
     pointer-events: none;
+}
+
+.is-past-notch .stream-mobile-band {
+    overflow-x: visible;
 }
 
 .stream-mobile-photo {

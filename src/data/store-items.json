@@ -3,7 +3,19 @@
     {
       "id": "photo-sorter",
       "title": "Photo Sorter",
-      "kind": "Windows, Mac soon",
+      "kind": "Windows",
+      "price": 10,
+      "crossedOut": true,
+      "picture": {
+        "src": "/Product-design/photo-sorter/app.jpg",
+        "width": 1200,
+        "height": 1200
+      }
+    },
+    {
+      "id": "photo-sorter-mac",
+      "title": "Photo Sorter",
+      "kind": "Mac",
       "price": 10,
       "crossedOut": true,
       "picture": {

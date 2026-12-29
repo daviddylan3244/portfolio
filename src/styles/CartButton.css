@@ -32,6 +32,7 @@
 .cart-line{position:absolute;top:50%;right:calc(100% + 12px);display:grid;justify-items:end;white-space:pre;pointer-events:none;
   transform:translateY(calc(-50% + var(--line-y,0px)))}
 .cart-line-words{grid-area:1/1}
+.cart-line-word{white-space:nowrap}
 .cart-line-letter{display:inline-flex;justify-content:center;will-change:transform,opacity}
 
 @media(prefers-reduced-motion:reduce){.cart-dash *{transition:none!important}}

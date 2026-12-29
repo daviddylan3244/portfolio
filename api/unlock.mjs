@@ -10,7 +10,10 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { issueSignedToken, presignUrl } from '@vercel/blob';
 
 // The files, by the id of their item in src/data/store-items.json.
-const FILES = { 'photo-sorter': 'Photo-Sorter.zip' };
+const FILES = {
+  'photo-sorter': 'Photo-Sorter.zip',
+  'photo-sorter-mac': 'Photo-Sorter-for-Mac.zip',
+};
 const HOUR_MS = 60 * 60 * 1000;
 const LINK_LASTS_MS = 12 * HOUR_MS;
 const PASS_LASTS_MS = 24 * HOUR_MS;
