@@ -128,7 +128,18 @@ export const createNumbers = (data) => {
         photos,
         codes: (period) => listed(period, 'codes'),
         files: (period) => listed(period, 'files'),
-        countBy: (list, sortOf) => byMost(addUp(list.map((one) => ({ [sortOf(one)]: 1 })))),
+        // The AIs that opened a page: how often which one opened what, and their last visits.
+        ais: (period) => {
+            const days = tallies(period);
+            const counts = days.flatMap(({ ais = {} }) => Object.entries(ais)).flatMap(([who, pages]) => (
+                Object.entries(pages).map(([page, much]) => ({ who, page, much }))
+            ));
+            const visits = days.flatMap(({ aiVisits = [] }) => aiVisits)
+                .map(([at, who, page]) => ({ at, who, page })).sort((one, other) => other.at - one.at);
+            return { much: total(counts.map(({ much }) => much)), counts, visits };
+        },
+        // How many of a list there are of each sort. One that stands for several says how many.
+        countBy: (list, sortOf) => byMost(addUp(list.map((one) => ({ [sortOf(one)]: one.much || 1 })))),
         // How many people of a list there were of each sort. Who tried twice is one.
         peopleBy: (list, sortOf) => {
             const sorts = {};

@@ -1,5 +1,7 @@
 // The pieces the dashboard is made of.
-import React, { createContext, useContext, useId } from 'react';
+import React, {
+    createContext, useContext, useId, useLayoutEffect, useRef,
+} from 'react';
 import { LIT, PARTS } from '../DarkroomTimer';
 import { PERIODS } from './numbers';
 import { REFUSED, nameOf, pictureOf, spaced, when } from './words';
@@ -113,15 +115,61 @@ export const OverTime = ({ bars, words }) => {
     );
 };
 
-// Something that is only there when it is wanted. It stays open while the dashboard is.
-export const Fold = ({ name, count, children }) => {
+// Moves the page until all of a part can be seen, or its beginning if it is higher than the
+// window. Whoever scrolls in the meantime takes over.
+const GLIDE_MS = 700;
+const LATE_MS = 34;
+const TAKES_OVER = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+const glideTo = (part, from) => {
+    const bar = document.querySelector('.dash header') || document.querySelector('.dash .tabs');
+    const last = document.documentElement.scrollHeight - window.innerHeight;
+    // Chrome goes back by itself, in one jump, to where the page was when this was open before.
+    window.scrollTo(0, from);
+    const way = Math.min(part.getBoundingClientRect().top - bar.offsetHeight, last - from);
+    if (way <= 0) return;
+    const isStill = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let frame = 0;
+    let before = 0;
+    let passed = 0;
+    const stop = () => {
+        cancelAnimationFrame(frame);
+        TAKES_OVER.forEach((name) => window.removeEventListener(name, stop));
+    };
+    const step = (now) => {
+        // A frame that comes late makes it take longer, and not jump.
+        if (before) passed += Math.min(now - before, LATE_MS);
+        before = now;
+        const done = isStill ? 1 : Math.min(passed / GLIDE_MS, 1);
+        window.scrollTo(0, from + way * (0.5 - Math.cos(Math.PI * done) / 2));
+        if (done < 1) frame = requestAnimationFrame(step);
+        else stop();
+    };
+    TAKES_OVER.forEach((name) => window.addEventListener(name, stop, { passive: true }));
+    frame = requestAnimationFrame(step);
+};
+
+// Something that is only there when it is wanted. It stays open while the dashboard is. One that
+// glides comes up as soon as it is opened.
+export const Fold = ({
+    name, sign, count, glides, children,
+}) => {
     const { folds, setFold } = useDash();
     const id = useId();
     const isOpen = Boolean(folds[name]);
+    const ref = useRef(null);
+    const clickedAt = useRef(null);
+    useLayoutEffect(() => {
+        if (glides && isOpen && clickedAt.current !== null) glideTo(ref.current, clickedAt.current);
+        clickedAt.current = null;
+    }, [glides, isOpen]);
+    const onClick = () => {
+        clickedAt.current = window.scrollY;
+        setFold(name, !isOpen);
+    };
     return (
-        <section className={`fold${isOpen ? ' is-open' : ''}`}>
-            <button type="button" aria-expanded={isOpen} aria-controls={id} onClick={() => setFold(name, !isOpen)}>
-                <h3>{name}</h3>
+        <section className={`fold${isOpen ? ' is-open' : ''}`} ref={ref}>
+            <button type="button" aria-expanded={isOpen} aria-controls={id} onClick={onClick}>
+                <h3>{name}{sign}</h3>
                 <small>{count}</small>
                 <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.500 6l4.500 4.500L12.500 6" /></svg>
             </button>

@@ -863,7 +863,7 @@ html:has(.dash) body {
     font-size: 12.5px;
 }
 
-.dash .fold > button svg {
+.dash .fold > button > svg {
     width: 16px;
     height: 16px;
     fill: none;
@@ -873,11 +873,11 @@ html:has(.dash) body {
     stroke-linejoin: round;
 }
 
-.dash .fold > button:hover svg {
+.dash .fold > button:hover > svg {
     stroke: var(--words);
 }
 
-.dash .fold.is-open > button svg {
+.dash .fold.is-open > button > svg {
     transform: rotate(180deg);
 }
 
@@ -887,6 +887,45 @@ html:has(.dash) body {
 
 .dash .fold .list {
     margin-top: -4px;
+}
+
+/* the AIs, with a little bug behind their name */
+.dash .fold h3 svg {
+    width: 17px;
+    height: 17px;
+    margin-left: 7px;
+    vertical-align: -3.5px;
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 1.35;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.dash .fold .three {
+    margin-bottom: 12px;
+}
+
+.dash .ai {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 8px;
+}
+
+.dash .ai svg {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    fill: var(--dim);
+}
+
+.dash .ai .asked {
+    fill: var(--accent);
+}
+
+.dash.is-wide .page.stats {
+    padding-bottom: 10px;
 }
 
 .dash .goods {
@@ -1727,7 +1766,7 @@ html:has(.dash) body {
 }
 
 .dash.is-half .page.stats {
-    grid-template: "figures store" auto "photos photos" auto "time two" minmax(200px, auto) / minmax(0, 1.2fr) minmax(0, 1fr);
+    grid-template: "figures store" auto "photos photos" auto "time two" minmax(200px, auto) "fold fold" auto / minmax(0, 1.2fr) minmax(0, 1fr);
 }
 
 .dash.is-half .page.downloads {
@@ -1849,7 +1888,7 @@ html:has(.dash) body {
 }
 
 .dash.is-full .page.stats {
-    grid-template: "figures store" auto "photos time" 1fr "photos two" auto / minmax(0, 2.05fr) minmax(0, 1fr);
+    grid-template: "figures store" auto "photos time" 1fr "photos two" auto "fold fold" auto / minmax(0, 2.05fr) minmax(0, 1fr);
 }
 
 .dash.is-full .photos {

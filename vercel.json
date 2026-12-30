@@ -26,6 +26,18 @@
   ],
   "routes": [
     { "src": "/dashboard/?", "headers": { "X-Robots-Tag": "noindex, nofollow" }, "continue": true },
+    {
+      "src": "/(?!api/|dashboard)([^.]*)",
+      "methods": ["GET"],
+      "has": [{ "type": "header", "key": "user-agent", "value": ".*(ChatGPT-User|OAI-SearchBot|GPTBot|Claude-User|Claude-SearchBot|ClaudeBot|Perplexity-User|PerplexityBot|Google-Agent|Google-GeminiNotebook|[Mm]eta-[Ee]xternal[Ff]etcher|[Mm]eta-[Ww]eb[Ii]ndexer|[Mm]eta-[Ee]xternal[Aa]gent|Amzn-User|Amzn-SearchBot|Amazonbot|Applebot|DuckAssistBot|MistralAI-User|MistralAI-Index|MistralAI-Training|Bytespider).*" }],
+      "dest": "/api/ai?opened=$1"
+    },
+    {
+      "src": "/(?!api/|dashboard)([^.]*)",
+      "methods": ["GET"],
+      "has": [{ "type": "header", "key": "signature-agent", "value": ".*chatgpt\\.com.*" }],
+      "dest": "/api/ai?opened=$1"
+    },
     { "src": "/(?!api/)[^.]+", "dest": "/", "status": 200 }
   ]
 }

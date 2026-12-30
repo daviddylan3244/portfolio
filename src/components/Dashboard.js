@@ -2,6 +2,7 @@ import React, {
   useEffect, useLayoutEffect, useMemo, useRef, useState,
 } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { AllAis } from './dashboard/Ais';
 import Codes, { OneCode, ReadyCode } from './dashboard/Codes';
 import Colors, { useLook } from './dashboard/Colors';
 import Downloads, { AllFiles, Wanted } from './dashboard/Downloads';
@@ -22,6 +23,7 @@ const VIEWS = {
   wanted: [Wanted, true],
   files: [AllFiles, true],
   codes: [AllCodes, true],
+  ais: [AllAis, true],
   thing: [Thing, true],
   person: [Person],
   new: [NewCode],

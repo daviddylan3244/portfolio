@@ -8,14 +8,19 @@
 //        [['cart', 'photo-142']]
 //   code: { … }                typed a code (api/unlock.mjs)
 //   file: { … }                downloaded something (api/download.mjs), again doesn't count
+// or { at, ai, page }: an AI opened a page (api/ai.mjs), which makes it no visitor.
 import { hourOf } from '../src/utils/days.mjs';
+
+// When each AI came is kept for the last ones of a day or a month. The others are only counted.
+const AIS_A_DAY = 100;
+const AIS_A_MONTH = 300;
 
 const add = (list, name, much = 1) => {
   list[name] = (list[name] || 0) + much;
 };
 
 const nothingYet = () => ({
-  visitors: 0, hours: {}, from: {}, pages: {}, photos: {}, carts: {}, codes: [], files: [],
+  visitors: 0, hours: {}, from: {}, pages: {}, photos: {}, carts: {}, codes: [], files: [], ais: {}, aiVisits: [],
 });
 
 export const createTally = () => {
@@ -64,7 +69,15 @@ export const createTally = () => {
   return {
     day,
     add: (note) => {
-      const { at, visitor, from } = note;
+      const {
+        at, visitor, from, ai, page,
+      } = note;
+      if (ai) {
+        add(day.ais[ai] ||= {}, page);
+        day.aiVisits.push([at, ai, page]);
+        if (day.aiVisits.length > AIS_A_DAY) day.aiVisits.shift();
+        return;
+      }
       if (visitor && isNew(visitor, 'came')) {
         day.visitors += 1;
         add(day.hours, hourOf(at));
@@ -97,6 +110,9 @@ export const together = (days) => {
     });
     all.codes.push(...day.codes);
     all.files.push(...day.files);
+    Object.entries(day.ais || {}).forEach(([ai, pages]) => addAll(all.ais[ai] ||= {}, pages));
+    all.aiVisits.push(...(day.aiVisits || []));
   });
+  all.aiVisits = all.aiVisits.slice(-AIS_A_MONTH);
   return all;
 };

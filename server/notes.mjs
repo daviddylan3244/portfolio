@@ -10,9 +10,13 @@ const MOST_A_DAY = 20000;
 const NOTES_STAY_S = 7 * 24 * 60 * 60;
 const NUMBERS_STAY_S = 400 * 24 * 60 * 60;
 const AT_ONCE = 10;
+// AIs come as often as they like, and they are not to use up the day of the visitors.
+const MOST_AIS_A_DAY = 1000;
+const THEIR_COUNT_STAYS_S = 2 * 24 * 60 * 60;
 
 let hasBegun = false;
 let fullDay = '';
+let dayFullOfAis = '';
 
 export const isFull = (at) => dayOf(at) === fullDay;
 
@@ -26,6 +30,15 @@ export const writeNote = async (note, ...more) => {
   const [length] = await run(['RPUSH', `log:${day}`, JSON.stringify(note)], ...more, ...begin);
   hasBegun = true;
   if (length >= MOST_A_DAY) fullDay = day;
+};
+
+export const writeAi = async (note) => {
+  const day = dayOf(note.at);
+  if (day === dayFullOfAis) return;
+  const key = `ais:${day}`;
+  const [count] = await run(['INCR', key], ['EXPIRE', key, THEIR_COUNT_STAYS_S]);
+  if (count > MOST_AIS_A_DAY) dayFullOfAis = day;
+  else await writeNote(note);
 };
 
 // Today's numbers go on from what this server has read before.

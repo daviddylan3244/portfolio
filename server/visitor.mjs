@@ -2,6 +2,7 @@
 // random word that the page makes up anew every day.
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { hasDatabase, run } from './database.mjs';
+import { aiOf } from '../src/utils/ais.mjs';
 
 export const answer = (status, body = {}, headers = {}) => Response.json(body, {
   status,
@@ -14,7 +15,7 @@ export const same = (one, other) => {
 };
 
 const BOT = /bot|crawl|spider|slurp|headless|lighthouse|preview|monitor|curl|python/i;
-export const isBot = (request) => BOT.test(request.headers.get('user-agent') || 'bot');
+export const isBot = ({ headers }) => BOT.test(headers.get('user-agent') || 'bot') || Boolean(aiOf(headers));
 
 const BROWSERS = [
   [/Instagram/, 'Instagram'], [/FBAN|FBAV/, 'Facebook'], [/LinkedInApp/, 'LinkedIn'],
