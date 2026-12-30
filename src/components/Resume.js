@@ -7,26 +7,26 @@ import ResumeIcon from './ResumeIcon';
 
 const HEADSHOT_SRC = encodeURI('/photos/Website digital/Resume/Headshop-1.jpg');
 
-// By field; the colors of the tags are in Portfolio.css.
+// By field, A to Z in each; the colors of the tags are in Portfolio.css.
 const COURSES = [
   {
     field: 'Finance',
     color: 'finance',
     names: [
-      'Financial Accounting & Reporting',
       'Corporate Finance',
-      'Investments',
+      'Financial Accounting & Reporting',
       'Financial Risk Management',
+      'Investments',
     ],
   },
   {
     field: 'Business and marketing',
     color: 'business',
     names: [
-      'Marketing',
       'Advertising & Brand Promotion',
-      'International Business',
       'Business Statistics',
+      'International Business',
+      'Marketing',
       'Strategy in Action',
     ],
   },
@@ -43,9 +43,9 @@ const COURSES = [
     field: 'Law and policy',
     color: 'law',
     names: [
-      'Introduction to Law and Policy',
-      'Introduction to Law II',
       'Corruption and Integrity',
+      'Introduction to Law and Policy',
+      'Law II',
     ],
   },
 ];
@@ -120,7 +120,7 @@ function Resume() {
           <article className="resume-role">
             <header className="resume-role-head">
               <ResumeIcon of="jcdecaux" />
-              <h3>Photography & Retouching Co-op</h3>
+              <h3>Photography & Retouching <span className="resume-whole-word">Co-op</span></h3>
               <p className="resume-role-meta"><span>JCDecaux North America ·</span> <span>New York City</span></p>
               <p className="resume-role-dates">July – December 2025</p>
             </header>
@@ -136,7 +136,7 @@ function Resume() {
           <article className="resume-role">
             <header className="resume-role-head">
               <ResumeIcon of="huntington" />
-              <h3>Photography News Staff & Part-Time Writer</h3>
+              <h3>Photography News Staff & <span className="resume-whole-word">Part-Time</span> Writer</h3>
               <p className="resume-role-meta"><span>The Huntington News ·</span> <span>Boston</span></p>
               <p className="resume-role-dates">December 2024 – Present</p>
             </header>
@@ -212,7 +212,7 @@ function Resume() {
           <article className="resume-role">
             <header className="resume-role-head">
               <ResumeIcon of="luzVerde" />
-              <h3>Co-Founder, Author & Editor</h3>
+              <h3><span className="resume-whole-word">Co-Founder,</span> Author & Editor</h3>
               <p className="resume-role-meta"><span>La Luz Verde ·</span> <span>San Juan, Puerto Rico</span></p>
               <p className="resume-role-dates">August 2021 – May 2022</p>
             </header>

@@ -14,8 +14,8 @@ li {
   --resume-width: min(1300px, 90vw);
   width: var(--resume-width);
   max-width: 1600px;
-  margin-left: calc((100vw - var(--resume-width)) / 2);
-  margin-right: 0;
+  margin-left: auto;
+  margin-right: auto;
   padding: 0 40px 5rem;
   color: rgba(255, 255, 255, 0.9);
   font-family: var(--body-copy-font-family);
@@ -67,6 +67,7 @@ li {
   aspect-ratio: 3 / 4;
   min-width: 0;
   min-height: 0;
+  max-height: 440px;
 }
 
 .resume-portrait {
@@ -222,9 +223,16 @@ a.resume-icon:focus-visible {
 
 .resume-role-head h3 {
   grid-area: title;
-  font-size: 1.35rem;
+  /* A little smaller in a narrow window, so "Photography & Retouching Co-op"
+     stays on one line beside its dates. */
+  font-size: clamp(1.05rem, calc((100cqi - 325px) / 16.9), 1.35rem);
   line-height: 1.3;
   color: white;
+  text-wrap: balance;
+}
+
+.resume-whole-word {
+  white-space: nowrap;
 }
 
 .resume-role-meta {
@@ -380,6 +388,37 @@ a.resume-icon:focus-visible {
 
 .resume-container .resume-bio {
   font-size: 1rem;
+}
+
+/* The portrait is as tall as the text beside it. In a narrower window that text
+   gets tall and the photo would zoom in on the face, so the photo sits on top
+   there, and between the two it is a little wider. */
+@media (min-width: 1000px) and (max-width: 1199.98px) {
+  .resume-intro {
+    grid-template-columns: 310px minmax(0, 1fr);
+    gap: 32px;
+  }
+
+  .resume-portrait-frame {
+    max-height: 465px;
+  }
+
+  .contact-section {
+    padding: 24px;
+  }
+}
+
+@media (min-width: 768.02px) and (max-width: 999.98px) {
+  .resume-intro {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1.5rem;
+  }
+
+  .resume-portrait-frame {
+    width: 260px;
+  }
 }
 
 @media (max-width: 768px),
