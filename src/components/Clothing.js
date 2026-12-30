@@ -15,6 +15,7 @@ import { createPhotoLoader } from '../utils/photoLoader';
 import { CAN_GLIDE, createPhotoRows } from '../utils/photoRows';
 import { createPhotoHover } from '../utils/photoHover';
 import { CART_MARK_PX, createCartMark } from '../utils/photoCartMark';
+import { countPhoto, countSeen } from '../utils/counter';
 import { fitPastNotch, notch, phoneIsSideways } from '../utils/pastNotch';
 import searchGlass from '../assets/searchglass.png';
 
@@ -689,6 +690,7 @@ function Clothing() {
             returnPhoto: (photo, seen) => returnPhoto(photo, seen),
             onNewRow: (rowEl) => bindRow(rowEl),
             onStrip: (strip) => marks.join(strip),
+            onSeen: (photo) => countSeen(photo.number),
             onLeave: (slot) => {
                 if (slot === hoverSlot) dropHover(true);
                 marks.leave(slot);
@@ -2325,6 +2327,7 @@ function Clothing() {
                 && homeTileStillThere(slot, viewer.shownKey, viewer.tileGone);
             const departures = viewer.departures;
             const flyer = activeFlyer;
+            viewer.stopLook();
             viewer = null;
             if (revealHome) revealSlot(slot);
             else paint(slot);
@@ -2641,6 +2644,7 @@ function Clothing() {
                 largeFromStart: false,
                 settled: false,
                 largeShown: false,
+                stopLook: countPhoto(spec.number, null, atOnce),
             };
 
             abortOtherLarges(spec.srcFull);
@@ -2730,6 +2734,8 @@ function Clothing() {
 
             viewer.slot = slot;
             viewer.spec = spec;
+            viewer.stopLook();
+            viewer.stopLook = countPhoto(spec.number);
             viewer.shownKey = photoKey(spec);
             viewer.tileGone = false;
             viewer.closeExitRight = false;
@@ -2785,6 +2791,7 @@ function Clothing() {
             const now = performance.now();
             const duration = Math.max(1, viewer.duration);
             viewer.phase = 'closing';
+            viewer.stopLook();
             viewer.settled = false;
             viewer.rowMotion = 'out';
             viewer.rowWait = panelShown ? CLOSE_TEXT_OUT_MS : 0;
@@ -3547,6 +3554,7 @@ function Clothing() {
                     slot.reveal = null;
                 }
                 slot.copyEl = null;
+                if (slot.searchOpen) slot.stopLook();
                 slot.searchOpen = false;
             });
             searchBands.slice().forEach(dropSearchBand);
@@ -3997,6 +4005,7 @@ function Clothing() {
             if (!searchActive || !slot?.el || !mobileSearchLayout()) return;
             if (slot.searchOpen) {
                 cancelMobileOpenScroll();
+                slot.stopLook();
                 slot.el.setAttribute('aria-expanded', 'false');
                 const copy = slot.copyEl;
                 if (copy && !reducedMotion) {
@@ -4021,6 +4030,7 @@ function Clothing() {
             }
             if (!slot.copyEl) measureSearchCopy(slot);
             slot.searchOpen = true;
+            slot.stopLook = countPhoto(slot.spec.number, slot.el);
             slot.el.setAttribute('aria-expanded', 'true');
             if (slot.copyEl) {
                 slot.copyEl.style.opacity = '1';
@@ -4072,6 +4082,7 @@ function Clothing() {
 
         const dropBandNodes = (band) => {
             if (!band) return;
+            band.stopLook();
             clearSearchCopyReveal(band.slot);
             if (band.photoEl) band.photoEl.remove();
             if (band.el && band.el.parentNode) band.el.remove();
@@ -4290,6 +4301,7 @@ function Clothing() {
             if (!existing || existing.closing || !galleryBands.includes(existing)) return;
             noteBandClose(reason || 'close');
             cancelMobileOpenScroll();
+            existing.stopLook();
             existing.closing = true;
             if (existing.slot?.el) existing.slot.el.setAttribute('aria-expanded', 'false');
             const copy = existing.slot && existing.slot.copyEl;
@@ -4385,6 +4397,7 @@ function Clothing() {
                 closing: false,
                 largeOn: false,
                 largeLoading: false,
+                stopLook: countPhoto(slot.spec.number, photoEl, atOnce),
             };
             galleryBands.push(band);
             slot.bandOpen = true;
@@ -4982,6 +4995,7 @@ function Clothing() {
 
         const dropSearchBand = (band) => {
             clearSearchBandTimers(band);
+            band.stopLook();
             clearSearchBandReveal(band);
             if (band.el.parentNode) band.el.remove();
             const index = searchBands.indexOf(band);
@@ -5013,6 +5027,7 @@ function Clothing() {
         const closeSearchBand = (band) => {
             if (!band || band.closing) return;
             clearSearchBandTimers(band);
+            band.stopLook();
             band.closing = true;
             band.slot.el.setAttribute('aria-expanded', 'false');
             band.cartEl.classList.remove('is-visible');
@@ -5088,6 +5103,7 @@ function Clothing() {
                 closing: false,
                 reveal: null,
                 timers: [],
+                stopLook: countPhoto(slot.spec.number, photoEl),
             };
             searchBoard.append(bandEl);
             applySearchBandGeometry(band);

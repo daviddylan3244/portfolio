@@ -1,96 +1,101 @@
-// Checks the Store's access code. It happens here, on the server, so that nobody
-// finds the code in the page. The right one is answered with links to the files that
-// are not on the site: they lie in a private storage (Vercel Blob) and open only with
-// such a link.
+// Checks the Store's access codes. It happens here, on the server, so that nobody finds a
+// code in the page. A right one is answered with a pass, and the pass opens the files
+// (api/download.mjs).
 //
-// Two settings of the project at Vercel, never in these files:
-//   STORE_CODE              the access code, six digits
-//   BLOB_READ_WRITE_TOKEN   the key to the storage
-import { createHash, timingSafeEqual } from 'node:crypto';
-import { issueSignedToken, presignUrl } from '@vercel/blob';
+// There is the code everyone has, and there are codes for one person with limits
+// (server/codes.mjs). Every try is written down for the dashboard.
+//
+// A setting of the project at Vercel, never in these files:
+//   STORE_CODE   the code everyone has, six digits
+import { randomBytes } from 'node:crypto';
+import { loadCodes } from '../server/codes.mjs';
+import { hasDatabase, run } from '../server/database.mjs';
+import { FILES, linkTo } from '../server/files.mjs';
+import { isOwn } from '../server/login.mjs';
+import { writeNote } from '../server/notes.mjs';
+import {
+  answer, createLimit, deviceOf, isItem, placeOf, same, visitOf,
+} from '../server/visitor.mjs';
+import { covers, filesLeft, refusal } from '../src/utils/codeRules.mjs';
 
-// The files, by the id of their item in src/data/store-items.json.
-const FILES = {
-  'photo-sorter': 'Photo-Sorter.zip',
-  'photo-sorter-mac': 'Photo-Sorter-for-Mac.zip',
-};
-const HOUR_MS = 60 * 60 * 1000;
-const LINK_LASTS_MS = 12 * HOUR_MS;
-const PASS_LASTS_MS = 24 * HOUR_MS;
+const HOUR_S = 60 * 60;
+const PASS_LASTS_S = 12 * HOUR_S;
+const MOST_ITEMS = 100;
 
 // After ten wrong codes a visitor has to wait, so that nobody can try them all.
-const MOST_WRONG = 10;
-const WAIT_MS = 10 * 60 * 1000;
-const wrongTimes = new Map();
+const wrongCodes = createLimit('code', 10, 10 * 60);
 
-const visitorOf = (request) => {
-  const address = request.headers.get('x-real-ip') || '';
-  // Whoever has one of the long addresses has a whole range of them.
-  return address.includes(':') ? address.split(':').slice(0, 4).join(':') : address;
-};
-
-const same = (one, other) => {
-  const [a, b] = [one, other].map((text) => createHash('sha256').update(text).digest());
-  return timingSafeEqual(a, b);
-};
-
-// The storage gives out a pass for a file, and a link is made from it here. Asking for
-// one takes a moment, so it is used for as many links as it can make.
-const passes = new Map();
-const passFor = async (pathname, linkEnds) => {
-  const kept = passes.get(pathname);
-  if (kept?.validUntil >= linkEnds) return kept;
-  const pass = await issueSignedToken({
-    pathname,
-    operations: ['get'],
-    validUntil: Date.now() + PASS_LASTS_MS,
-    token: process.env.BLOB_READ_WRITE_TOKEN,
-  });
-  passes.set(pathname, pass);
-  return pass;
-};
-
-const linkTo = async (pathname) => {
-  const validUntil = Date.now() + LINK_LASTS_MS;
-  const pass = await passFor(pathname, validUntil);
-  const { presignedUrl } = await presignUrl(pass, {
-    operation: 'get', pathname, access: 'private', validUntil,
-  });
-  return presignedUrl;
-};
-
-const answer = (status, body = {}) => Response.json(body, {
-  status,
-  headers: { 'Cache-Control': 'no-store' },
-});
+const linksTo = async (items) => Object.fromEntries(await Promise.all(
+  items.map(async (item) => [item, await linkTo(item, PASS_LASTS_S * 1000)])
+));
 
 export async function POST(request) {
-  const code = process.env.STORE_CODE;
-  if (!code) return answer(503);
   const body = await request.json().catch(() => null);
-  const typed = String(body?.code ?? '');
+  const typed = String(body?.code ?? '').slice(0, 12);
+  const cart = (Array.isArray(body?.cart) ? body.cart : []).filter(isItem).slice(0, MOST_ITEMS);
+  if (!process.env.STORE_CODE) return answer(503);
+  if (!cart.length) return answer(400);
+  if (await wrongCodes.isReached(request)) return answer(429);
 
-  const now = Date.now();
-  wrongTimes.forEach((times, visitor) => {
-    const recent = times.filter((time) => now - time < WAIT_MS);
-    if (recent.length) wrongTimes.set(visitor, recent);
-    else wrongTimes.delete(visitor);
-  });
-  const visitor = visitorOf(request);
-  const wrong = wrongTimes.get(visitor) || [];
-  if (wrong.length >= MOST_WRONG) return answer(429);
-  if (!same(typed, code)) {
-    wrongTimes.set(visitor, [...wrong, now]);
-    return answer(401);
+  const everyones = same(typed, process.env.STORE_CODE);
+  const inStorage = cart.filter((item) => FILES[item]);
+  let kept = null;
+  try {
+    if (hasDatabase()) kept = await loadCodes();
+  } catch (error) {
+    console.error('The codes could not be read:', error.message);
   }
-  wrongTimes.delete(visitor);
 
   try {
-    const wanted = Object.keys(FILES).filter((id) => body.items?.includes?.(id));
-    const links = await Promise.all(wanted.map(async (id) => [id, await linkTo(FILES[id])]));
-    return answer(200, { links: Object.fromEntries(links) });
+    // Without the database only the code everyone has works, and nothing is written down.
+    if (!kept) {
+      if (everyones) return answer(200, { links: await linksTo(inStorage) });
+      await wrongCodes.note(request);
+      // It may be somebody's own code, which can't be looked up now.
+      return answer(hasDatabase() ? 503 : 401);
+    }
+
+    const at = Date.now();
+    const { visitor, from } = visitOf(body);
+    const device = /^[a-z0-9]{8,24}$/.test(body.device) ? body.device : 'unknown';
+    const where = { place: placeOf(request), on: deviceOf(request) };
+    const own = await isOwn(request);
+    const note = (code, ...more) => (
+      own ? more.length && run(...more) : writeNote({ at, visitor, from, code: { cart, ...where, ...code } }, ...more)
+    );
+
+    const code = kept.codes.get(typed);
+    if (!code && !everyones) {
+      await wrongCodes.note(request);
+      await note({ typed });
+      return answer(401);
+    }
+    const which = code ? { code: typed } : { shared: true };
+    const why = code ? refusal(code, cart, device) : !kept.shared && 'ended';
+    if (why) {
+      await note({ ...which, refused: why });
+      return answer(403, { why });
+    }
+
+    // Asks for the links now, so that a click on Download doesn't have to wait.
+    const opened = inStorage.filter((item) => !code || covers(code, item));
+    await linksTo(opened);
+    const pass = randomBytes(16).toString('hex');
+    const ticket = randomBytes(4).toString('hex');
+    await note(
+      { ...which, ticket },
+      ['SET', `pass:${pass}`, JSON.stringify({ ...which, ticket, visitor, from, ...where }), 'EX', PASS_LASTS_S],
+      ...(code ? [['HSETNX', 'codes', `${typed} device ${device}`, JSON.stringify({ at, ...where })]] : [])
+    );
+    return answer(200, {
+      pass,
+      closed: code ? cart.filter((item) => !covers(code, item)) : [],
+      left: code ? filesLeft(code) : null,
+      taken: code ? Object.keys(code.taken) : [],
+      links: {},
+    });
   } catch (error) {
-    console.error('The storage gave no link:', error.message);
+    console.error('The code was not checked:', error.message);
     return answer(503);
   }
 }

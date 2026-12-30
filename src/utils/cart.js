@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { countInCart } from './counter';
 
 // What is in the cart: the ids of the things, each once, the last one added
 // first. It is kept on this device only, and other open tabs hear of a change.
@@ -28,7 +29,9 @@ const keep = (next) => {
 };
 
 export const addToCart = (id) => {
-    if (!ids.includes(id)) keep([id, ...ids]);
+    if (ids.includes(id)) return;
+    keep([id, ...ids]);
+    countInCart(id);
 };
 
 export const removeFromCart = (id) => {

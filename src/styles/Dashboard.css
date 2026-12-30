@@ -1,0 +1,1935 @@
+/* The dashboard. On a phone and as a panel beside a chat it is one narrow column. With more
+   room (at the end of this file) the tab stays and what is opened stands beside it. */
+
+/* Its colors: six versions, picked in Colors.js, where every dot shows its own.
+   Charts have the column (the one of now has the accent), what was downloaded (photos, design,
+   software) and whether a code worked or failed. The mat is behind photos that are not as wide
+   as the others. */
+html:has(.dash[data-look="amber"]),
+.dash [data-look="amber"] {
+    --ground: #191919;
+    --words: #efefef;
+    --strong: #fff;
+    --dim: #a3a3a3;
+    --accent: #f0a43c;
+    --good: #53c556;
+    --pencil: #e63a2d;
+    --column: #82623a;
+    --photos: #f0a43c;
+    --design: #f8e2ba;
+    --software: #a5632a;
+    --worked: #f0a43c;
+    --failed: #df4c3b;
+    --mat: #0e0e0e;
+    --shadow: rgba(0, 0, 0, 0.6);
+    color-scheme: dark;
+}
+
+html:has(.dash[data-look="darkroom"]),
+.dash [data-look="darkroom"] {
+    --ground: #160a08;
+    --words: #f8e6de;
+    --strong: #fff;
+    --dim: #ba968c;
+    --accent: #ff5535;
+    --good: #e0a23f;
+    --pencil: #ff4a2b;
+    --column: #944b3e;
+    --photos: #ff5535;
+    --design: #ffc6ae;
+    --software: #a63a25;
+    --worked: #e0a23f;
+    --failed: #e5331f;
+    --mat: #0b0403;
+    --shadow: rgba(0, 0, 0, 0.6);
+    color-scheme: dark;
+}
+
+html:has(.dash[data-look="night"]),
+.dash [data-look="night"] {
+    --ground: #0d1421;
+    --words: #e8eefc;
+    --strong: #fff;
+    --dim: #93a1bf;
+    --accent: #5fa8ff;
+    --good: #3cc08f;
+    --pencil: #ef4a3c;
+    --column: #3e6499;
+    --photos: #5fa8ff;
+    --design: #cfe2ff;
+    --software: #3a67b0;
+    --worked: #5fa8ff;
+    --failed: #ea5a55;
+    --mat: #070b13;
+    --shadow: rgba(0, 0, 0, 0.6);
+    color-scheme: dark;
+}
+
+html:has(.dash[data-look="paper"]),
+.dash [data-look="paper"] {
+    --ground: #fbfaf7;
+    --words: #1d1c1a;
+    --strong: #000;
+    --dim: #69665e;
+    --accent: #d2301b;
+    --good: #1f7f52;
+    --pencil: #dc3222;
+    --column: #938e87;
+    --photos: #d2301b;
+    --design: #b5b0a6;
+    --software: #46433d;
+    --worked: #46433d;
+    --failed: #d2301b;
+    --mat: color-mix(in srgb, var(--words) 8%, var(--ground));
+    --shadow: color-mix(in srgb, var(--words) 22%, transparent);
+    color-scheme: light;
+}
+
+html:has(.dash[data-look="folder"]),
+.dash [data-look="folder"] {
+    --ground: #f0e1c0;
+    --words: #37281a;
+    --strong: #000;
+    --dim: #705a38;
+    --accent: #2f4f97;
+    --good: #1a6a49;
+    --pencil: #cb2f1f;
+    --column: #9c7340;
+    --photos: #2f4f97;
+    --design: #b68d50;
+    --software: #5b3d1e;
+    --worked: #2f4f97;
+    --failed: #c4351f;
+    --mat: color-mix(in srgb, var(--words) 8%, var(--ground));
+    --shadow: color-mix(in srgb, var(--words) 22%, transparent);
+    color-scheme: light;
+}
+
+html:has(.dash[data-look="mint"]),
+.dash [data-look="mint"] {
+    --ground: #eef6f1;
+    --words: #11201b;
+    --strong: #000;
+    --dim: #51665d;
+    --accent: #04714b;
+    --good: #04714b;
+    --pencil: #dc3222;
+    --column: #709282;
+    --photos: #0a8a5d;
+    --design: #74bd9c;
+    --software: #12402f;
+    --worked: #017d51;
+    --failed: #dc2650;
+    --mat: color-mix(in srgb, var(--words) 8%, var(--ground));
+    --shadow: color-mix(in srgb, var(--words) 22%, transparent);
+    color-scheme: light;
+}
+
+/* all others are between the ground and the words */
+html:has(.dash) {
+    --box: color-mix(in srgb, var(--words) 5%, var(--ground));
+    --thin-line: color-mix(in srgb, var(--words) 8%, var(--ground));
+    --button: color-mix(in srgb, var(--words) 9%, var(--ground));
+    --line: color-mix(in srgb, var(--words) 11%, var(--ground));
+    --pressed: color-mix(in srgb, var(--words) 14%, var(--ground));
+    --faint: color-mix(in srgb, var(--words) 28%, var(--ground));
+}
+
+html:has(.dash),
+html:has(.dash) body {
+    background: var(--ground);
+}
+
+.dash {
+    position: relative;
+    min-height: 100vh;
+    min-height: 100dvh;
+    background: var(--ground);
+    color: var(--words);
+    font: 14px/1.4 "Segoe UI", system-ui, sans-serif;
+    -webkit-text-size-adjust: 100%;
+}
+
+.dash main {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    max-width: 430px;
+    min-height: 100vh;
+    min-height: 100dvh;
+    margin: 0 auto;
+    padding: var(--sat) 20px calc(18px + var(--sab));
+}
+
+.dash button,
+.dash input,
+.dash textarea {
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+}
+
+.dash button {
+    cursor: pointer;
+    text-align: inherit;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.dash :is(button, input, textarea):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.dash ul {
+    list-style: none;
+}
+
+.dash li {
+    margin-bottom: 8px;
+    color: color-mix(in srgb, var(--words) 86%, var(--ground));
+}
+
+.dash h3 {
+    font-size: 13.5px;
+    font-weight: 600;
+}
+
+.dash h3.title {
+    font-size: 18px;
+}
+
+.dash .grow {
+    flex: 1;
+}
+
+.dash .page {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    gap: 14px;
+    min-width: 0;
+}
+
+.dash .page.stats {
+    justify-content: space-between;
+}
+
+.dash .spread {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.dash .nothing {
+    padding: 10px 0;
+    color: var(--dim);
+}
+
+.dash .dim {
+    color: var(--dim);
+    font-size: 12.5px;
+}
+
+/* the top */
+.dash .tabs {
+    position: sticky;
+    z-index: 3;
+    top: 0;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    margin: 0 -20px;
+    padding-top: var(--sat);
+    border-bottom: 1px solid var(--line);
+    background: var(--ground);
+}
+
+.dash .tabs button {
+    padding: 12px 0 11px;
+    color: var(--dim);
+    font-size: 13.5px;
+    font-weight: 600;
+    text-align: center;
+}
+
+.dash .tabs button:hover {
+    color: var(--words);
+}
+
+.dash .tabs button[aria-selected="true"] {
+    background: linear-gradient(var(--accent), var(--accent)) 0 100% / 100% 2px no-repeat;
+    color: var(--words);
+}
+
+.dash .tabs button:focus-visible {
+    outline-offset: -4px;
+}
+
+.dash .row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    min-height: 28px;
+}
+
+.dash .state {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.dash .state::before {
+    content: '';
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 7px;
+    border-radius: 50%;
+    background: var(--good);
+}
+
+.dash .state.out::before {
+    background: var(--dim);
+}
+
+.dash .pick {
+    display: flex;
+    gap: 2px;
+}
+
+.dash .pick button {
+    padding: 4px 9px;
+    border-radius: 6px;
+    color: var(--dim);
+    font-size: 12.5px;
+}
+
+.dash .pick button:hover {
+    color: var(--words);
+}
+
+.dash .pick button[aria-pressed="true"] {
+    background: var(--pressed);
+    color: var(--words);
+}
+
+.dash .back {
+    padding: 4px 10px 4px 2px;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.dash .back:hover,
+.dash .link:hover {
+    color: var(--accent);
+}
+
+.dash .link {
+    padding: 3px 0;
+    font-size: 12.5px;
+    font-weight: 600;
+}
+
+.dash .log-out,
+.dash .looks > button {
+    color: var(--dim);
+    font-size: 12.5px;
+}
+
+.dash .log-out:hover,
+.dash .looks > button:is(:hover, [aria-expanded="true"]) {
+    color: var(--words);
+}
+
+/* the color versions: the button, and above or below it what there is to pick from */
+.dash .looks {
+    position: relative;
+}
+
+.dash .looks button {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.dash .looks i {
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, var(--ground) 50%, var(--accent) 50%);
+    box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 45%, transparent);
+}
+
+.dash .looks > div {
+    position: absolute;
+    z-index: 4;
+    bottom: calc(100% + 8px);
+    left: -8px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    width: max-content;
+    padding: 10px 8px 8px;
+    border-radius: 10px;
+    background: var(--ground);
+    box-shadow: 0 0 0 1px var(--line), 0 10px 34px var(--shadow);
+}
+
+.dash .looks small {
+    display: block;
+    padding: 0 9px 5px;
+    color: var(--dim);
+    font-size: 12px;
+}
+
+.dash .looks div button {
+    gap: 9px;
+    width: 100%;
+    padding: 6px 16px 6px 9px;
+    border-radius: 6px;
+    font-size: 13.5px;
+    text-transform: capitalize;
+}
+
+.dash .looks div button:hover {
+    background: var(--button);
+}
+
+.dash .looks div button[aria-pressed="true"] {
+    background: var(--pressed);
+}
+
+/* numbers */
+.dash .figures {
+    display: grid;
+    grid-template-columns: 1.1fr 1fr 1fr;
+    align-items: end;
+    gap: 14px;
+}
+
+.dash .figures b {
+    display: block;
+    font-size: 32px;
+    font-weight: 600;
+    line-height: 1.1;
+}
+
+.dash .figures b.big {
+    font-size: 54px;
+    line-height: 0.95;
+}
+
+.dash .figures span,
+.dash .figures small {
+    color: var(--dim);
+    font-size: 12.5px;
+}
+
+.dash .figures small {
+    display: block;
+    height: 17px;
+}
+
+.dash .figures small.up {
+    color: var(--good);
+}
+
+.dash .figures.even {
+    grid-template-columns: repeat(3, 1fr);
+}
+
+.dash .figures.even b {
+    font-size: 42px;
+    line-height: 1;
+}
+
+.dash .swatch::before {
+    content: '';
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    margin-right: 6px;
+    border-radius: 2px;
+    background: currentColor;
+}
+
+.dash .is-photos::before,
+.dash u.is-photos {
+    background: var(--photos);
+}
+
+.dash .is-design::before,
+.dash u.is-design {
+    background: var(--design);
+}
+
+.dash .is-software::before,
+.dash u.is-software {
+    background: var(--software);
+}
+
+.dash .is-worked::before,
+.dash u.is-worked {
+    background: var(--worked);
+}
+
+.dash .is-failed::before,
+.dash u.is-failed {
+    background: var(--failed);
+}
+
+.dash .figures.store {
+    margin-top: 3px;
+}
+
+.dash .figures.store b {
+    font-size: 22px;
+    line-height: 1.25;
+}
+
+.dash .figures button:hover span {
+    color: var(--words);
+}
+
+.dash .photos {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 9px 8px;
+    margin-top: 9px;
+}
+
+.dash .photos button {
+    position: relative;
+    display: block;
+}
+
+.dash .photos img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 3 / 2;
+    object-fit: contain;
+    background: var(--mat);
+}
+
+.dash .photos button:hover img {
+    filter: brightness(1.12);
+}
+
+.dash .photos button > span {
+    display: flex;
+    gap: 3px;
+    padding-top: 2px;
+    color: var(--dim);
+    font-size: 12.5px;
+    white-space: nowrap;
+}
+
+/* "Photo 142", the check mark and "24 sec" in a third of a small phone */
+@media (max-width: 400px) {
+    .dash .photos button > span {
+        gap: 2px;
+        font-size: 11.5px;
+    }
+}
+
+.dash .photos span b {
+    margin-left: auto;
+    color: var(--words);
+    font-weight: 600;
+}
+
+/* the red pencil's check mark beside the name of the first one */
+.dash .tick {
+    flex: none;
+    width: 15px;
+    height: 15px;
+    overflow: visible;
+}
+
+.dash .tick path {
+    fill: none;
+    stroke: var(--pencil);
+    stroke-width: 6.5px;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+/* charts */
+.dash .plot {
+    position: relative;
+    height: 84px;
+    margin: 16px 0 0 26px;
+}
+
+.dash .plot > u {
+    position: absolute;
+    right: 0;
+    left: 0;
+    border-top: 1px solid var(--line);
+}
+
+.dash .plot > u::before {
+    content: attr(data-n);
+    position: absolute;
+    top: -9px;
+    right: calc(100% + 8px);
+    color: var(--dim);
+    font-size: 11.5px;
+}
+
+.dash .cols {
+    position: relative;
+    display: flex;
+    height: 100%;
+}
+
+/* all of its height can be pointed at, not only the column */
+.dash .cols i {
+    display: flex;
+    justify-content: center;
+    align-items: flex-end;
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0 1.5px;
+    font-style: normal;
+}
+
+.dash .cols s {
+    position: relative;
+    display: flex;
+    flex-direction: column-reverse;
+    width: 100%;
+    max-width: 20px;
+    text-decoration: none;
+}
+
+.dash .few .cols s {
+    max-width: 30px;
+}
+
+.dash .cols u {
+    flex: 1 1 0;
+    min-height: 2px;
+}
+
+/* parts of one color are one bar, and between two colors there is a gap */
+.dash .cols u + u {
+    margin-bottom: -1px;
+}
+
+.dash .cols :is(.is-photos, .is-design) + u,
+.dash .cols .is-worked + .is-failed {
+    margin-bottom: 2px;
+}
+
+.dash .cols u:last-child {
+    border-radius: 2px 2px 0 0;
+}
+
+.dash .few .cols u:last-child {
+    border-radius: 4px 4px 0 0;
+}
+
+.dash .cols .is-plain {
+    background: var(--column);
+}
+
+.dash .cols .is-now {
+    background: var(--accent);
+}
+
+/* what the mouse is told about */
+.dash .cols u:hover {
+    filter: brightness(1.2);
+}
+
+.dash .cols span {
+    position: absolute;
+    bottom: calc(100% + 1px);
+    left: 50%;
+    padding: 1px 3px;
+    background: var(--ground);
+    font-size: 11.5px;
+    line-height: 1;
+    transform: translateX(-50%);
+}
+
+.dash .under {
+    display: flex;
+    justify-content: space-between;
+    padding: 4px 0 0 26px;
+    color: var(--dim);
+    font-size: 11.5px;
+}
+
+.dash .few .under span {
+    flex: 1 1 0;
+    text-align: center;
+}
+
+.dash .downloads .plot,
+.dash .people .plot {
+    height: 120px;
+}
+
+.dash .two {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 26px;
+}
+
+.dash .three > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+}
+
+.dash .bars li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 8px;
+    padding-top: 4px;
+    font-size: 13px;
+    line-height: 1.3;
+}
+
+.dash .bars span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dash .bars b {
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+}
+
+.dash .bars u {
+    grid-column: 1 / 3;
+    height: 4px;
+    margin-top: 2px;
+    border-radius: 0 2px 2px 0;
+    background: var(--column);
+}
+
+.dash .free {
+    display: grid;
+    gap: 14px;
+}
+
+.dash .level {
+    height: 4px;
+    margin-top: 6px;
+    border-radius: 2px;
+    background: var(--line);
+}
+
+.dash .level u {
+    display: block;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--accent);
+}
+
+/* over the mouse */
+.dash .tip {
+    position: absolute;
+    z-index: 9;
+    top: 0;
+    left: 0;
+    width: max-content;
+    max-width: 260px;
+    padding: 5px 10px 6px;
+    border-radius: 6px;
+    background: var(--words);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+    color: color-mix(in srgb, var(--ground) 83%, var(--words));
+    font-size: 12.5px;
+    line-height: 1.35;
+    pointer-events: none;
+}
+
+.dash .tip b {
+    display: block;
+    color: var(--ground);
+    font-weight: 600;
+}
+
+/* lists */
+.dash .list {
+    margin: 5px -8px 0;
+}
+
+.dash .list button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 6px 8px;
+    border-radius: 6px;
+}
+
+.dash .list button:hover {
+    background: var(--box);
+}
+
+.dash .list img {
+    flex: none;
+    width: 57px;
+    height: 38px;
+    object-fit: contain;
+    background: var(--mat);
+}
+
+.dash .list small {
+    display: block;
+    color: var(--dim);
+    font-size: 12.5px;
+    line-height: 1.35;
+    white-space: nowrap;
+}
+
+.dash .who {
+    flex: 1;
+    min-width: 0;
+}
+
+.dash .who small,
+.dash .who b {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dash .who b {
+    display: block;
+    font-size: 13.5px;
+    font-weight: 600;
+    line-height: 1.35;
+}
+
+.dash .who.unknown b {
+    color: var(--dim);
+    font-weight: 400;
+}
+
+.dash .end {
+    flex: none;
+    text-align: right;
+}
+
+.dash .end b {
+    display: block;
+    font-size: 13.5px;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.35;
+}
+
+.dash .mark {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.dash .mark.yes {
+    stroke: var(--worked);
+}
+
+.dash .mark.no {
+    stroke: var(--failed);
+}
+
+.dash .fold {
+    border-top: 1px solid var(--line);
+}
+
+.dash .fold > button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 12px 0;
+}
+
+.dash .fold > button h3 {
+    flex: 1;
+}
+
+.dash .fold > button small {
+    color: var(--dim);
+    font-size: 12.5px;
+}
+
+.dash .fold > button svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: var(--dim);
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.dash .fold > button:hover svg {
+    stroke: var(--words);
+}
+
+.dash .fold.is-open > button svg {
+    transform: rotate(180deg);
+}
+
+.dash .fold > div {
+    padding-bottom: 6px;
+}
+
+.dash .fold .list {
+    margin-top: -4px;
+}
+
+.dash .goods {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+.dash .goods th {
+    padding-bottom: 5px;
+    color: var(--dim);
+    font-size: 12px;
+    font-weight: 400;
+    text-align: right;
+    white-space: nowrap;
+}
+
+.dash .goods th:first-child {
+    color: var(--words);
+    font-size: 13.5px;
+    font-weight: 600;
+    text-align: left;
+}
+
+.dash .goods td {
+    width: 46px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.dash .goods td:first-child {
+    width: auto;
+    text-align: left;
+}
+
+.dash .goods td.none {
+    color: var(--dim);
+}
+
+.dash .goods tr:hover td {
+    background: var(--box);
+}
+
+.dash .goods td button {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    padding: 2px 0;
+}
+
+.dash .goods img {
+    flex: none;
+    width: 37px;
+    height: 25px;
+    object-fit: contain;
+    background: var(--mat);
+}
+
+.dash .goods.all td {
+    width: 52px;
+}
+
+.dash .goods.all small {
+    display: block;
+    color: var(--dim);
+    font-size: 12.5px;
+}
+
+.dash .goods.all th {
+    line-height: 1.2;
+    vertical-align: bottom;
+    white-space: normal;
+}
+
+.dash .goods.all td button {
+    gap: 12px;
+    padding: 5px 0;
+}
+
+.dash .goods.all img {
+    width: 75px;
+    height: 50px;
+}
+
+.dash .goods.all tr + tr td {
+    border-top: 1px solid var(--thin-line);
+}
+
+.dash .goods th button {
+    text-align: right;
+}
+
+.dash .goods th[aria-sort] button {
+    color: var(--accent);
+}
+
+/* buttons and fields */
+.dash .main,
+.dash .plain {
+    padding: 8px 16px;
+    border-radius: 7px;
+    font-weight: 600;
+    text-align: center;
+}
+
+.dash .main {
+    background: var(--words);
+    color: var(--ground);
+}
+
+.dash .main:hover {
+    background: var(--strong);
+}
+
+.dash .main.small {
+    padding: 4px 12px;
+    font-size: 13px;
+}
+
+.dash .plain {
+    background: var(--button);
+}
+
+.dash .plain:hover {
+    background: var(--pressed);
+}
+
+.dash .field,
+.dash textarea {
+    display: block;
+    width: 100%;
+    padding: 8px 11px;
+    border-radius: 7px;
+    background: var(--box);
+    box-shadow: inset 0 0 0 1px var(--pressed);
+}
+
+.dash .field::placeholder {
+    color: var(--dim);
+    opacity: 1;
+}
+
+.dash .choice {
+    display: grid;
+    grid-auto-columns: auto;
+    grid-auto-flow: column;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 8px;
+    background: var(--box);
+}
+
+.dash .choice.even {
+    grid-auto-columns: 1fr;
+}
+
+.dash .choice button {
+    padding: 6px 7px;
+    border-radius: 6px;
+    color: var(--dim);
+    font-size: 13px;
+    text-align: center;
+    white-space: nowrap;
+}
+
+.dash .choice button:hover {
+    color: var(--strong);
+}
+
+.dash .choice button[aria-pressed="true"] {
+    background: var(--words);
+    color: var(--ground);
+    font-weight: 600;
+}
+
+.dash .switch {
+    position: relative;
+    flex: none;
+    width: 40px;
+    height: 22px;
+    border-radius: 11px;
+    background: var(--faint);
+}
+
+.dash .switch::after {
+    content: '';
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #f4f4f4;
+    transition: transform 0.15s;
+}
+
+.dash .switch[aria-checked="true"] {
+    background: color-mix(in srgb, var(--good) 80%, #000);
+}
+
+.dash .switch[aria-checked="true"]::after {
+    transform: translateX(18px);
+}
+
+/* the login */
+.dash .login {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    max-width: 280px;
+    margin: 0 auto;
+    padding-bottom: 12vh;
+}
+
+.dash .login h1 {
+    margin-bottom: 12px;
+    font-size: 20px;
+    font-weight: 600;
+}
+
+.dash .login label {
+    color: var(--dim);
+    font-size: 12.5px;
+}
+
+.dash .login .main {
+    margin-top: 6px;
+}
+
+.dash .login p {
+    min-height: 20px;
+    color: var(--dim);
+}
+
+/* the codes */
+.dash .keys {
+    margin-top: -10px;
+}
+
+.dash .keys button {
+    gap: 12px;
+    padding-top: 9px;
+    padding-bottom: 9px;
+}
+
+.dash .frames {
+    flex: none;
+    display: flex;
+    gap: 2px;
+    width: 43px;
+    height: 16px;
+}
+
+.dash .frames i {
+    width: 7px;
+    border-radius: 1.5px;
+    box-shadow: inset 0 0 0 1px var(--faint);
+}
+
+.dash .frames i.left {
+    background: var(--words);
+    box-shadow: none;
+}
+
+.dash .frames svg {
+    width: 22px;
+    height: 16px;
+    fill: none;
+    stroke: var(--words);
+    stroke-width: 1.8;
+}
+
+.dash .shared {
+    padding-top: 13px;
+    border-top: 1px solid var(--line);
+}
+
+.dash .shared small {
+    display: block;
+    color: var(--dim);
+    font-size: 12.5px;
+}
+
+.dash .new,
+.dash .ready,
+.dash .key {
+    display: flex;
+    flex-direction: column;
+}
+
+.dash .new {
+    gap: 20px;
+}
+
+.dash .new h3 {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 7px;
+}
+
+.dash .new h3.title {
+    margin-bottom: 0;
+}
+
+.dash .new h3 small {
+    color: var(--dim);
+    font-size: 12.5px;
+    font-weight: 400;
+}
+
+.dash .hint {
+    margin-top: 7px;
+    color: var(--dim);
+    font-size: 12.5px;
+}
+
+/* what was picked, and the field to find more */
+.dash .picked {
+    margin-top: 8px;
+}
+
+.dash .picked li,
+.dash .found li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 6px;
+    border-radius: 6px;
+}
+
+.dash .picked img,
+.dash .found img,
+.dash .found i {
+    flex: none;
+    width: 51px;
+    height: 34px;
+    object-fit: contain;
+    background: var(--mat);
+}
+
+.dash :is(.picked, .found) li span {
+    flex: 1;
+    min-width: 0;
+}
+
+.dash :is(.picked, .found) :is(b, small) {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 1.3;
+}
+
+.dash :is(.picked, .found) b {
+    font-size: 13.5px;
+    font-weight: 600;
+}
+
+.dash :is(.picked, .found) small {
+    color: var(--dim);
+    font-size: 12.5px;
+}
+
+.dash .picked li button {
+    width: 30px;
+    height: 30px;
+    border-radius: 6px;
+    color: var(--dim);
+    font-size: 20px;
+    line-height: 1;
+    text-align: center;
+}
+
+.dash .picked li button:hover {
+    background: var(--button);
+    color: var(--words);
+}
+
+.dash .picked ul + .finder {
+    margin-top: 6px;
+}
+
+.dash .found {
+    max-height: 214px;
+    margin-top: 5px;
+    padding: 4px;
+    border-radius: 7px;
+    background: var(--box);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.dash .found li {
+    cursor: pointer;
+}
+
+.dash .found li:hover,
+.dash .found li[aria-selected="true"] {
+    background: var(--pressed);
+}
+
+.dash .found li:is(:hover, [aria-selected="true"]) small {
+    color: inherit;
+}
+
+.dash .found li[aria-disabled="true"] {
+    background: none;
+    cursor: default;
+    opacity: 0.55;
+}
+
+.dash .plus {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.dash .plus i {
+    display: grid;
+    place-items: center;
+    width: 51px;
+    height: 34px;
+    border-radius: 6px;
+    background: var(--button);
+    font-size: 20px;
+    font-style: normal;
+    font-weight: 400;
+    line-height: 1;
+}
+
+.dash .plus:hover i {
+    background: var(--pressed);
+}
+
+.dash .sentence {
+    padding: 12px 14px;
+    border-radius: 8px;
+    background: var(--box);
+    font-size: 14.5px;
+    text-wrap: pretty;
+}
+
+.dash .digits {
+    display: flex;
+    justify-content: center;
+    gap: 9px;
+    margin-top: 12px;
+    padding: 15px 20px;
+    border-radius: 7px;
+    background: #0a0403;
+    box-shadow: inset 0 2px 9px #000, 0 0 0 2px #0c0907;
+}
+
+.dash .digits svg {
+    display: block;
+    width: 36px;
+    height: 65px;
+    transform: skewX(-5deg);
+}
+
+.dash .digits polygon {
+    fill: rgba(255, 60, 28, 0.1);
+}
+
+.dash .digits .lit {
+    fill: #ff4a26;
+    filter: drop-shadow(0 0 5px rgba(255, 60, 25, 0.9));
+}
+
+.dash .digits.out .lit {
+    fill: rgba(255, 74, 38, 0.42);
+    filter: none;
+}
+
+.dash .rules {
+    margin: 9px 0 24px;
+    color: var(--dim);
+    font-size: 12.5px;
+}
+
+.dash textarea {
+    height: 202px;
+    margin-top: 7px;
+    line-height: 1.45;
+    resize: none;
+}
+
+.dash .buttons {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr;
+    gap: 8px;
+    margin: 10px 0 26px;
+}
+
+.dash .ready .link {
+    align-self: flex-start;
+    margin-top: 20px;
+}
+
+.dash .limits {
+    margin: 16px 0 22px;
+    border-top: 1px solid var(--thin-line);
+}
+
+.dash .limits div {
+    display: grid;
+    grid-template-columns: 78px 1fr auto;
+    align-items: center;
+    min-height: 42px;
+    border-bottom: 1px solid var(--thin-line);
+}
+
+.dash .limits dt {
+    color: var(--dim);
+}
+
+.dash .limits button {
+    min-width: 82px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    background: var(--button);
+    font-size: 12.5px;
+    font-weight: 600;
+    text-align: center;
+}
+
+.dash .limits button:hover {
+    background: var(--pressed);
+}
+
+.dash .events li {
+    display: grid;
+    grid-template-columns: 16px 1fr;
+    gap: 1px 10px;
+    padding-top: 9px;
+}
+
+.dash .events .mark,
+.dash .events .dot {
+    grid-row: 1 / 3;
+    margin-top: 2px;
+}
+
+.dash .events .dot {
+    width: 6px;
+    height: 6px;
+    margin: 7px 5px 0;
+    border-radius: 50%;
+    background: var(--column);
+}
+
+.dash .events small {
+    color: var(--dim);
+    font-size: 12.5px;
+    line-height: 1.3;
+}
+
+.dash .key .plain {
+    margin-top: auto;
+}
+
+.dash .key .events {
+    margin-bottom: 26px;
+}
+
+/* one photo, one person */
+.dash .big-photo {
+    display: block;
+    width: 100%;
+    aspect-ratio: 3 / 2;
+    object-fit: contain;
+    background: var(--mat);
+}
+
+.dash .name {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+}
+
+.dash .name h3 {
+    font-size: 18px;
+}
+
+.dash .facts {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px 12px;
+}
+
+.dash .facts li {
+    color: var(--dim);
+    font-size: 12.5px;
+    line-height: 1.3;
+    text-wrap: balance;
+}
+
+.dash .facts b {
+    display: block;
+    color: var(--words);
+    font-size: 22px;
+    font-weight: 600;
+    line-height: 1.25;
+}
+
+.dash .person {
+    padding-top: 8px;
+}
+
+.dash .person dl {
+    margin: 12px 0 26px;
+    border-top: 1px solid var(--thin-line);
+}
+
+.dash .person dl div {
+    display: flex;
+    justify-content: space-between;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--thin-line);
+}
+
+.dash .person dt {
+    color: var(--dim);
+}
+
+.dash .person dd {
+    text-align: right;
+}
+
+.dash .person .note {
+    margin-top: 22px;
+    color: var(--dim);
+    font-size: 12.5px;
+}
+
+.dash .cart li {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-top: 9px;
+}
+
+.dash .cart img {
+    width: 75px;
+    height: 50px;
+    object-fit: contain;
+    background: var(--mat);
+}
+
+.dash .cart small {
+    display: block;
+    color: var(--dim);
+    font-size: 12.5px;
+}
+
+/* A window over half of the screen (is-half) or all of it (is-full). */
+.dash.is-wide {
+    --side: 24px;
+    --bar: 56px;
+    font-size: 14.5px;
+}
+
+.dash.is-full {
+    --side: 36px;
+}
+
+.dash.is-wide main {
+    gap: 0;
+    max-width: 1760px;
+    padding: 0 max(var(--side), env(safe-area-inset-right)) 0 max(var(--side), env(safe-area-inset-left));
+}
+
+.dash.is-wide header {
+    position: sticky;
+    z-index: 3;
+    top: 0;
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    height: var(--bar);
+    margin: 0 calc(-1 * var(--side));
+    padding: 0 var(--side);
+    border-bottom: 1px solid var(--line);
+    background: var(--ground);
+}
+
+.dash.is-full header {
+    gap: 26px;
+}
+
+.dash.is-wide .tabs {
+    position: static;
+    display: flex;
+    align-self: stretch;
+    flex: 1;
+    gap: 22px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.dash.is-full .tabs {
+    gap: 32px;
+}
+
+.dash.is-wide .tabs button {
+    padding: 2px 1px 0;
+    font-size: 14.5px;
+}
+
+.dash.is-wide .looks > div {
+    top: calc(100% + 12px);
+    right: -10px;
+    bottom: auto;
+    left: auto;
+}
+
+.dash.is-wide .frame {
+    display: grid;
+    flex: 1;
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.dash.is-wide .page {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 26px 40px;
+    padding: 22px 0 28px;
+}
+
+.dash.is-full .page {
+    align-self: start;
+    gap: 30px 52px;
+    padding-top: 26px;
+}
+
+.dash.is-wide h3 {
+    font-size: 14px;
+}
+
+.dash.is-wide :is(h3.title, .name h3) {
+    font-size: 19px;
+}
+
+.dash.is-wide .page > .figures {
+    grid-area: figures;
+}
+
+.dash.is-wide .top-photos {
+    grid-area: photos;
+}
+
+.dash.is-wide .in-store {
+    grid-area: store;
+}
+
+.dash.is-wide .time {
+    display: flex;
+    flex-direction: column;
+    grid-area: time;
+}
+
+.dash.is-wide .page > .two {
+    grid-area: two;
+}
+
+.dash.is-wide .everything {
+    grid-area: everything;
+}
+
+.dash.is-wide .wanted {
+    grid-area: wanted;
+}
+
+.dash.is-wide .free {
+    grid-area: free;
+}
+
+.dash.is-wide .fold {
+    grid-area: fold;
+}
+
+/* the charts are as high as there is room for */
+.dash.is-wide .time .chart {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+}
+
+.dash.is-wide .time .plot {
+    flex: 1;
+    height: auto;
+    min-height: 150px;
+}
+
+.dash.is-wide .time .cols {
+    position: absolute;
+    inset: 0;
+}
+
+.dash.is-wide .time .cols s {
+    max-width: 24px;
+}
+
+.dash.is-wide .time .few .cols s {
+    max-width: 40px;
+}
+
+.dash.is-wide .time .cols i {
+    padding: 0 2px;
+}
+
+.dash.is-wide .time :is(.cols span, .plot > u::before, .under) {
+    font-size: 12px;
+}
+
+.dash.is-wide .three {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 40px;
+}
+
+.dash.is-wide .three > :last-child {
+    grid-column: auto;
+}
+
+.dash.is-wide .people .time .plot {
+    flex: none;
+    height: clamp(180px, 100dvh - 590px, 420px);
+}
+
+.dash.is-half .page.stats {
+    grid-template: "figures store" auto "photos photos" auto "time two" minmax(200px, auto) / minmax(0, 1.2fr) minmax(0, 1fr);
+}
+
+.dash.is-half .page.downloads {
+    grid-template: "figures figures" auto "time time" 200px "everything wanted" auto "free free" auto / minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.dash.is-half .page.people {
+    grid-template: "figures" auto "time" auto "two" auto "fold" auto / minmax(0, 1fr);
+}
+
+.dash.is-wide .page.codes {
+    grid-template: "figures shared" auto "yours yours" auto "keys keys" auto / minmax(0, 1.2fr) minmax(0, 1fr);
+}
+
+.dash.is-wide .codes > .row:not(.shared) {
+    grid-area: yours;
+    margin-bottom: -14px;
+}
+
+.dash.is-wide .codes > .keys {
+    grid-area: keys;
+    margin-top: 0;
+}
+
+.dash.is-wide .codes > .shared {
+    grid-area: shared;
+    gap: 16px;
+    padding: 0;
+    border: 0;
+}
+
+.dash.is-half :is(.codes, .fold) .list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 24px;
+}
+
+.dash.is-wide .photos {
+    gap: 14px;
+    margin-top: 10px;
+}
+
+.dash.is-wide .photos button > span {
+    gap: 6px;
+}
+
+.dash.is-wide .tick {
+    width: 19px;
+    height: 19px;
+    margin: -3px 0;
+}
+
+/* what is opened, over the right side of the page */
+.dash .panel {
+    position: fixed;
+    z-index: 2;
+    top: var(--bar);
+    right: 0;
+    bottom: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 430px;
+    padding: 12px 22px 24px;
+    border-left: 1px solid var(--line);
+    background: var(--ground);
+    box-shadow: -18px 0 44px var(--shadow);
+    font-size: 14px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.dash .panel > .grow {
+    flex: 1 0 auto;
+}
+
+.dash .close {
+    width: 32px;
+    height: 32px;
+    margin-right: -8px;
+    border-radius: 6px;
+    color: var(--dim);
+    font-size: 24px;
+    line-height: 1;
+    text-align: center;
+}
+
+.dash .close:hover {
+    background: var(--button);
+    color: var(--words);
+}
+
+.dash.is-full .figures {
+    gap: 24px;
+}
+
+.dash.is-full .page > .figures b.big {
+    font-size: 68px;
+}
+
+.dash.is-full .page > .figures b {
+    font-size: 42px;
+}
+
+.dash.is-full .page > .figures.even b {
+    font-size: 54px;
+}
+
+.dash.is-full .in-store b {
+    font-size: 30px;
+}
+
+.dash.is-full .page > .figures :is(span, small) {
+    font-size: 13.5px;
+}
+
+.dash.is-full .page > .figures small {
+    height: 19px;
+}
+
+.dash.is-full .page.stats {
+    grid-template: "figures store" auto "photos time" 1fr "photos two" auto / minmax(0, 2.05fr) minmax(0, 1fr);
+}
+
+.dash.is-full .photos {
+    grid-template-columns: repeat(4, 1fr);
+}
+
+.dash.is-full .page.downloads {
+    grid-template: "figures everything wanted" auto "time everything wanted" auto "free everything wanted" 1fr / minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.dash.is-full .downloads .time .plot {
+    flex: none;
+    height: clamp(200px, 100dvh - 560px, 420px);
+}
+
+.dash.is-full .page.people {
+    grid-template: "figures time" auto "two two" auto "fold fold" auto / 210px minmax(0, 1fr);
+}
+
+.dash.is-full .people > .figures {
+    grid-template-columns: 1fr;
+    align-content: start;
+}
+
+.dash.is-full .people .time .plot {
+    height: clamp(220px, 100dvh - 520px, 460px);
+}
+
+.dash.is-full :is(.codes, .fold) .list {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 36px;
+}
+
+.dash.is-full .page.codes {
+    grid-template-columns: minmax(0, 2.05fr) minmax(0, 1fr);
+}
+
+/* With all of the screen the page moves over instead. */
+@media (min-width: 1400px) {
+    .dash.is-full .has-panel {
+        grid-template-columns: minmax(0, 1fr) 430px;
+        column-gap: 34px;
+    }
+
+    .dash.is-full .panel {
+        position: sticky;
+        height: calc(100vh - var(--bar));
+        height: calc(100dvh - var(--bar));
+        margin-right: calc(-1 * var(--side));
+        width: auto;
+        box-shadow: none;
+    }
+}
+
+/* Fingers need more room than a mouse, and an iPhone zooms in on smaller fields. */
+@media (pointer: coarse) {
+    .dash .pick button,
+    .dash .main.small {
+        padding-top: 7px;
+        padding-bottom: 7px;
+    }
+
+    .dash .link,
+    .dash .back,
+    .dash .log-out,
+    .dash .looks > button {
+        padding-top: 8px;
+        padding-bottom: 8px;
+    }
+
+    .dash .choice button,
+    .dash .limits button,
+    .dash .looks div button {
+        padding-top: 9px;
+        padding-bottom: 9px;
+    }
+
+    .dash .field,
+    .dash textarea {
+        font-size: 16px;
+    }
+}

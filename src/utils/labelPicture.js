@@ -33,7 +33,7 @@ export const drawLabel = (label, sharp) => {
         c.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
         c.fillStyle = style.color;
         c.textBaseline = 'alphabetic';
-        const under = node.parentElement.closest('a');
+        const under = node.parentElement.closest('.tape-get:not(.is-closed)');
         for (const { index, 0: word } of node.data.matchAll(/\S+/g)) {
             range.setStart(node, index);
             range.setEnd(node, index + word.length);

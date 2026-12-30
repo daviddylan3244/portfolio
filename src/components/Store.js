@@ -4,7 +4,7 @@ import DarkroomTimer from './DarkroomTimer';
 import { clearCart, removeFromCart, useCart } from '../utils/cart';
 import { createDarkroom } from '../utils/darkroomScene';
 import { itemFor } from '../utils/storeItems';
-import { askForLinks } from '../utils/unlock';
+import { getFile, tryCode } from '../utils/unlock';
 import '../styles/Header.css';
 import '../styles/Transitions.css';
 import '../styles/Store.css';
@@ -20,11 +20,40 @@ const OFF_LASTS_FAR = 0.91;
 // With nothing in the cart one strip of paper comes in, from the other side, and says so.
 const EMPTY = [{ id: 'empty', note: true }];
 
-// The strip of tape on the lower edge of a print. A photo's file is on the site, the
-// link to any other one comes with the right code.
-function Tape({ item, link, lit, onRemove }) {
+// With the light on: the file of a print, or why the code has none. A photo's file is on
+// the site. The link to any other one is made when somebody clicks (api/download.mjs), or
+// it came with the code already.
+const WAIT = 'One moment';
+const WHY_NOT = { 401: 'Reload the page', 403: 'Code has ended' };
+
+function Download({ item, found, onGet }) {
+  const { links, closed, taken, left } = found;
+  const [says, setSays] = useState('Download');
+  const none = (closed.includes(item.id) && 'Not in this code')
+    || (left === 0 && !taken.includes(item.id) && 'No files left');
+  if (none) return <div className="tape-get is-closed">{none}</div>;
+
+  const file = item.download || (links[item.id] && { href: links[item.id], name: '' });
+  if (file) {
+    return (
+      <a className="tape-get" href={file.href} download={file.name} onClick={() => onGet(item.id)}>
+        Download
+      </a>
+    );
+  }
+  const onClick = async () => {
+    if (says === WAIT) return;
+    setSays(WAIT);
+    const { status, href } = await onGet(item.id);
+    if (href) window.location.assign(href);
+    setSays(href ? 'Download' : WHY_NOT[status] || 'Try again');
+  };
+  return <button type="button" className="tape-get" onClick={onClick}>{says}</button>;
+}
+
+// The strip of tape on the lower edge of a print.
+function Tape({ item, found, onGet, onRemove }) {
   const price = dollars(item.price);
-  const file = item.download || (link && { href: link, name: '' });
   return (
     <li className="tape" data-good={item.id}>
       <div className="tape-words">
@@ -35,15 +64,11 @@ function Tape({ item, link, lit, onRemove }) {
         </b>
         <span>
           <small>{item.kind}</small>
-          {lit ? null : (
+          {found ? null : (
             <button type="button" aria-label={`Remove ${item.title}`} onClick={() => onRemove(item.id)}>×</button>
           )}
         </span>
-        {lit && file ? (
-          <a className="tape-get" href={file.href} download={file.name}>
-            Download
-          </a>
-        ) : null}
+        {found ? <Download item={item} found={found} onGet={onGet} /> : null}
       </div>
     </li>
   );
@@ -61,11 +86,12 @@ function Store() {
   // was pulled, and whether that could be seen.
   const [off, setOff] = useState(some ? '' : 'before');
   if (some && off) setOff('');
-  const [lit, setLit] = useState(false);
+  // What came with the right code. Then the light is on.
+  const [found, setFound] = useState(null);
+  const lit = Boolean(found);
   // The white light is on, but only because everything was cleared.
   const [bright, setBright] = useState(false);
   if (some && bright) setBright(false);
-  const [links, setLinks] = useState({});
   const stageRef = useRef(null);
   const roomRef = useRef(null);
 
@@ -104,14 +130,26 @@ function Store() {
 
   // Only the server knows the code.
   const onTry = async (code) => {
-    const notOnSite = goods.filter((item) => !item.download).map((item) => item.id);
-    const { result, links: found } = await askForLinks(code, notOnSite);
+    const { result, ...answer } = await tryCode(code, goods.map((item) => item.id));
     if (result === 'right') {
-      setLinks(found);
-      setLit(true);
+      setFound(answer);
       roomRef.current?.turnOn();
     }
     return result;
+  };
+
+  // The server hears of every download, because some codes are for a number of files.
+  const onGet = async (id) => {
+    if (!found.pass) return {};
+    const answer = await getFile(found.pass, id);
+    if (Number.isInteger(answer.left)) {
+      setFound((was) => ({
+        ...was,
+        left: answer.left,
+        taken: answer.status === 200 ? [...was.taken, id] : was.taken,
+      }));
+    }
+    return answer;
   };
 
   return (
@@ -120,7 +158,7 @@ function Store() {
       <ul className="darkroom-goods" aria-label="Your cart">
         {/* in the order they hang: the first one added comes first */}
         {[...goods].reverse().map((item) => (
-          <Tape key={item.id} item={item} link={links[item.id]} lit={lit} onRemove={onRemove} />
+          <Tape key={item.id} item={item} found={found} onGet={onGet} onRemove={onRemove} />
         ))}
         {some ? null : (
           <li className="tape-note" data-good="empty">

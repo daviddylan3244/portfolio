@@ -44,8 +44,8 @@ const move = (x) => `translate3d(${x}px, 0, 0)`;
 
 // takePhoto(row, urgent, taken) gives a loaded photo or null, returnPhoto(photo,
 // seen) takes it back. onNewRow(element) runs once for each new row element,
-// onLeave(tile) before a photo leaves its row.
-export function createPhotoRows({ section, takePhoto, returnPhoto, onNewRow, onStrip, onLeave }) {
+// onSeen(photo) when a photo comes onto the screen, onLeave(tile) before it leaves its row.
+export function createPhotoRows({ section, takePhoto, returnPhoto, onNewRow, onStrip, onSeen, onLeave }) {
     // The element of every row by its number, for the code that places them.
     const rows = [];
     const lanes = new Map();
@@ -276,8 +276,10 @@ export function createPhotoRows({ section, takePhoto, returnPhoto, onNewRow, onS
             strip.tiles.forEach((tile) => {
                 if (tile.seen) return;
                 const x = strip.base + moved + tile.at;
-                if (x + tile.width > -size.notch && x < size.width) tile.seen = true;
-                else strip.allSeen = false;
+                if (x + tile.width > -size.notch && x < size.width) {
+                    tile.seen = true;
+                    onSeen(tile.spec);
+                } else strip.allSeen = false;
             });
         });
     };

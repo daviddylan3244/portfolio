@@ -6,15 +6,25 @@ import { yankCable } from '../utils/cableYank';
 const LENGTH = 6;
 const BLINK_MS = 850;
 
-// When the light stays off: the timer's label, and the same for a screen reader.
+// When the light stays off: the timer's label, and the same for a screen reader. The later
+// ones are about a code with limits (utils/codeRules.mjs).
 const SAYS = {
   wrong: ['Try again', 'That code doesn’t match. Try again.'],
   later: ['Try again later', 'Too many wrong codes. Try again in ten minutes.'],
   failed: ['Try again', 'The code could not be checked. Try again.'],
+  ended: ['Code has ended', 'This code has ended.'],
+  used: ['Code was used', 'This code has already been used.'],
+  devices: ['Too many devices', 'This code is already used on other devices.'],
+  software: ['Only for the app', 'This code is only for Photo Sorter.'],
+  photos: ['Only for photos', 'This code is only for photos.'],
+  design: ['Only for designs', 'This code is only for Design Work.'],
+  other: ['Not for these', 'This code is for other things.'],
 };
+// With these the code stays in, so that it can be tried again.
+const STAYS = ['later', 'failed'];
 
 // The seven parts of a digit, and which of them are lit.
-const PARTS = {
+export const PARTS = {
   a: '6,2 34,2 28,9 12,9',
   b: '36,4 36,34 30,30 30,11',
   c: '36,38 36,68 30,61 30,42',
@@ -23,7 +33,7 @@ const PARTS = {
   f: '4,4 4,34 10,30 10,11',
   g: '7,36 12,32.5 28,32.5 33,36 28,39.5 12,39.5',
 };
-const LIT = ['abcdef', 'bc', 'abged', 'abgcd', 'fgbc', 'afgcd', 'afgedc', 'abc', 'abcdefg', 'abcdfg'];
+export const LIT = ['abcdef', 'bc', 'abged', 'abgcd', 'fgbc', 'afgcd', 'afgedc', 'abc', 'abcdefg', 'abcdfg'];
 
 function Digit({ value, next }) {
   const lit = value === undefined ? '' : LIT[value];
@@ -101,7 +111,7 @@ function DarkroomTimer({ off, some, lit, onTry }) {
     setAgain(SAYS[result]);
     const [text] = SAYS[result];
     setSign((was) => ({ text, times: was.text === text ? was.times + 1 : 1 }));
-    setWrong(result === 'wrong');
+    setWrong(!STAYS.includes(result));
   };
 
   const change = (value) => {
@@ -214,7 +224,7 @@ function DarkroomTimer({ off, some, lit, onTry }) {
             <i />
           </button>
           <span className="timer-says" role="status">
-            {lit ? 'The light is on. Everything can be downloaded now.' : ''}
+            {lit ? 'The light is on. You can download now.' : ''}
             {again ? again[1] : ''}
           </span>
         </form>

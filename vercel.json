@@ -25,6 +25,7 @@
     }
   ],
   "routes": [
+    { "src": "/dashboard/?", "headers": { "X-Robots-Tag": "noindex, nofollow" }, "continue": true },
     { "src": "/(?!api/)[^.]+", "dest": "/", "status": 200 }
   ]
 }
