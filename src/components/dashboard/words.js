@@ -3,6 +3,8 @@ import photoInfo from '../../data/photo-info.json';
 import photoLight from '../../data/photo-light.json';
 import { filesLeft, hasEnded } from '../../utils/codeRules.mjs';
 import { clockOf, dateOf, dayOf, daysAfter } from '../../utils/days.mjs';
+import { isGroup } from '../../utils/photoGroups.mjs';
+import { groupOf, phraseOf } from './groups';
 
 const PHOTOS = '/photos/Website digital/Photography';
 const APPS = { 'photo-sorter': 'Windows', 'photo-sorter-mac': 'Mac' };
@@ -46,23 +48,36 @@ export const timeLeft = (key, today) => {
     const days = daysTo(key.ends, today);
     return { 0: 'last day', 1: '1 day left' }[days] || `${days} days left`;
 };
-// One of the things a code is for: “Serenity”, Photo 142 or Photo Sorter.
-export const called = (id) => {
+// One of the things a code is for: “Serenity”, Photo 142, Photo Sorter or photos from Mexico.
+const called = (id) => {
     if (isApp(id)) return 'Photo Sorter';
+    if (isGroup(id)) return `photos ${phraseOf(id)}`;
     const title = photoInfo[id.split('-')[1]]?.title;
     return title && !/^untitled/i.test(title) ? `“${title}”` : nameOf(id);
 };
 const FEW = 2;
-export const opensWords = ({ opens }) => (
+export const capital = (words) => `${words[0].toUpperCase()}${words.slice(1)}`;
+export const opensWords = ({ opens }, most = FEW) => (
     { any: 'Anything', photos: 'Photography', design: 'Design Work', software: 'Software' }[opens]
-    || (opens.length > FEW ? `${opens.length} things` : opens.map(called).join(', '))
+    || (opens.length > most ? `${opens.length} things` : capital(opens.map(called).join(', ')))
 );
 export const untilWords = ({ ends }) => (ends ? `until ${dateOf(ends)}` : '');
 const deviceWords = ({ devices }) => {
     if (!devices) return '';
     return devices === 1 ? 'on one device' : `on up to ${devices} devices`;
 };
-const pickedWords = (ids) => (ids.length ? listed(ids.map(called)) : 'what you pick');
+// “Serenity” and any photos from Mexico
+const pickedWords = (ids, which) => (
+    ids.length ? listed(ids.map((id) => (isGroup(id) ? `${which} ${called(id)}` : called(id)))) : 'what you pick'
+);
+// Out of a group they may take only some.
+const takesWords = (ids, files) => {
+    const much = files === 1 ? 'any one' : `any ${files}`;
+    if (!ids.some(isGroup)) return pickedWords(ids);
+    if (ids.length > 1) return files ? `${much} out of ${pickedWords(ids, 'the')}` : pickedWords(ids, 'all');
+    const { numbers } = groupOf(ids[0]);
+    return `${files ? much : `all ${numbers.length}`} ${files === 1 ? 'photo' : 'photos'} ${phraseOf(ids[0])}`;
+};
 
 // What a new code will do, before it is made.
 export const sentence = (key) => {
@@ -72,7 +87,7 @@ export const sentence = (key) => {
         design: files === 1 ? 'any one design' : files ? `any ${files} designs` : 'any design',
         software: `Photo Sorter${{ 0: '', 1: ' once' }[files] ?? ` ${files} times`}`,
         photos: files === 1 ? 'any one photo' : files ? `any ${files} photos` : 'any photos',
-    }[opens] || pickedWords(opens);
+    }[opens] || takesWords(opens, files);
     return `${name || 'They'} can download ${[what, untilWords(key) || 'any time', deviceWords(key)].filter(Boolean).join(', ')}.`;
 };
 
@@ -81,7 +96,7 @@ export const messageFor = (key) => {
     const { code, files, name, opens } = key;
     const what = {
         any: 'what you want', photos: 'your photos', design: 'your designs', software: 'Photo Sorter',
-    }[opens] || pickedWords(opens);
+    }[opens] || pickedWords(opens, 'any');
     const limits = [
         files && `for ${files === 1 ? 'one download' : `${files} downloads`}`,
         untilWords(key),

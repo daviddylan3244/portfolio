@@ -2,20 +2,21 @@
 // (api/unlock.mjs, api/download.mjs), and the dashboard shows it.
 //
 // opens is "any", one kind of things ("photos", "design" or "software"), or a list of the
-// things themselves, like ["photo-142", "photo-sorter"]. ends is the last day. Without a limit
-// files and devices are 0 and ends is "". taken has the files that were downloaded with it,
-// usedOn the devices it was typed on.
+// things themselves and of groups of photos, like ["photo-142", "photo-sorter",
+// "group:place:Mexico"]. ends is the last day. Without a limit files and devices are 0 and ends
+// is "". taken has the files that were downloaded with it, usedOn the devices it was typed on.
 import { dayOf } from './days.mjs';
+import { isGroup, isInGroup } from './photoGroups.mjs';
 
 export const kindOf = (item) => {
-  if (/^photo-\d+$/.test(item)) return 'photos';
+  if (/^photo-\d+$/.test(item) || isGroup(item)) return 'photos';
   return item.startsWith('photo-sorter') ? 'software' : 'design';
 };
 // Photo Sorter for Windows and for Mac are one thing.
 const thingOf = (item) => (kindOf(item) === 'software' ? 'photo-sorter' : item);
 export const covers = ({ opens }, item) => (
   opens === 'any' || opens === kindOf(item)
-  || (Array.isArray(opens) && opens.includes(thingOf(item)))
+  || (Array.isArray(opens) && opens.some((one) => one === thingOf(item) || isInGroup(item, one)))
 );
 
 export const hasEnded = (code, now = Date.now()) => Boolean(code.off || (code.ends && dayOf(now) > code.ends));

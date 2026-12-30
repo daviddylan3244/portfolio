@@ -9,6 +9,7 @@ import { hasDatabase, run } from '../server/database.mjs';
 import {
   dayOf, daysAfter, hourOf, monthOf, yearTo,
 } from '../src/utils/days.mjs';
+import { isGroup } from '../src/utils/photoGroups.mjs';
 import { isLoggedIn, logIn, logOut, stayLoggedIn } from '../server/login.mjs';
 import { pastDays, pastMonths, today } from '../server/notes.mjs';
 import {
@@ -67,11 +68,12 @@ export async function GET(request) {
 
 const isWhole = (number, most) => Number.isInteger(number) && number >= 0 && number <= most;
 const readWish = ({ name, opens, files, days, devices }) => {
-  const picked = Array.isArray(opens) ? [...new Set(opens)].filter(isItem) : null;
+  const picked = Array.isArray(opens) ? [...new Set(opens)].filter((one) => isItem(one) || isGroup(one)) : null;
   const wish = {
     name: String(name ?? '').trim().slice(0, 24),
     opens: picked || opens,
-    files: picked ? picked.length : files,
+    // Out of a group they take as many as the code is good for.
+    files: picked && !picked.some(isGroup) ? picked.length : files,
     days,
     devices,
   };

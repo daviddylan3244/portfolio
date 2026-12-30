@@ -2,7 +2,10 @@
 import React, {
     createContext, useContext, useId, useLayoutEffect, useRef,
 } from 'react';
+import { isGroup } from '../../utils/photoGroups.mjs';
+import { photoId } from '../../utils/storeItems';
 import { LIT, PARTS } from '../DarkroomTimer';
+import { groupOf } from './groups';
 import { PERIODS } from './numbers';
 import { REFUSED, nameOf, pictureOf, spaced, when } from './words';
 
@@ -11,9 +14,15 @@ import { REFUSED, nameOf, pictureOf, spaced, when } from './words';
 export const DashContext = createContext(null);
 export const useDash = () => useContext(DashContext);
 
-export const Picture = ({ id, big }) => (
+// A group of photos is a small pile of prints.
+const PRINTS = 3;
+export const Picture = ({ id, big }) => (isGroup(id) ? (
+    <i className="pile">
+        {groupOf(id).numbers.slice(0, PRINTS).map((number) => <Picture key={number} id={photoId(number)} />)}
+    </i>
+) : (
     <img className={big ? 'big-photo' : undefined} src={encodeURI(pictureOf(id))} alt="" />
-);
+));
 
 // The large numbers at the top. Each is [how much, of what, { words, up }, kind], and the
 // kind says which color it has in the chart. The first one is the largest, unless all are even.

@@ -1342,6 +1342,26 @@ html:has(.dash) body {
     opacity: 0.55;
 }
 
+/* Groups and single photos have a line between them. */
+.dash .found li.apart {
+    position: relative;
+    margin-top: 9px;
+}
+
+.dash .found li.apart::before {
+    content: "";
+    position: absolute;
+    top: -5px;
+    right: 6px;
+    left: 6px;
+    height: 1px;
+    background: var(--pressed);
+}
+
+.dash .how-many {
+    margin-top: 14px;
+}
+
 .dash .plus {
     display: flex;
     align-items: center;
@@ -1587,6 +1607,45 @@ html:has(.dash) body {
     display: block;
     color: var(--dim);
     font-size: 12.5px;
+}
+
+/* A group is a small pile of prints. */
+.dash i.pile {
+    position: relative;
+    isolation: isolate;
+    flex: none;
+    width: 51px;
+    height: 34px;
+    background: none;
+}
+
+.dash .cart i.pile {
+    width: 75px;
+    height: 50px;
+}
+
+.dash .pile img {
+    position: absolute;
+    top: 21%;
+    left: 23%;
+    width: 55%;
+    height: 59%;
+    padding: 1.5px;
+    background: #f4f1ea;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+}
+
+.dash .pile img:nth-child(1) {
+    z-index: 1;
+    transform: translateY(10%) rotate(-2deg);
+}
+
+.dash .pile img:nth-child(2) {
+    transform: translate(39%, -5%) rotate(9deg);
+}
+
+.dash .pile img:nth-child(3) {
+    transform: translate(-39%, -10%) rotate(-11deg);
 }
 
 /* A window over half of the screen (is-half) or all of it (is-full). */

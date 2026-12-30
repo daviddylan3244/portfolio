@@ -3,6 +3,8 @@ import React, {
 } from 'react';
 import { covers } from '../../utils/codeRules.mjs';
 import { daysAfter } from '../../utils/days.mjs';
+import { isGroup } from '../../utils/photoGroups.mjs';
+import { countOf } from './groups';
 import { Picture, useDash } from './parts';
 import { findThings, thingFor } from './things';
 import { sentence } from './words';
@@ -12,6 +14,8 @@ const FILES = [[1, '1'], [3, '3'], [5, '5'], [0, 'No limit']];
 // The last button of that line is for picking the things themselves.
 const PICK = 'pick';
 const PICK_NAMES = { photos: 'Pick photos', design: 'Pick designs' };
+// Out of a group, or all there are.
+const SOME = [1, 3, 5];
 const LASTS = [[1, '1 day'], [7, '7 days'], [30, '30 days'], [0, 'No end']];
 const DEVICES = [[1, '1'], [2, '2'], [0, 'Any']];
 const MOST_PICKED = 20;
@@ -63,7 +67,7 @@ function Finder({ kind, picked, onPick, onClose }) {
                 ref={fieldRef}
                 className="field"
                 type="search"
-                placeholder={kind === 'photos' ? 'Search by name, place or number' : 'Search by name'}
+                placeholder={kind === 'photos' ? 'Search by name, number, place or film' : 'Search by name'}
                 aria-label="Search for something specific"
                 role="combobox"
                 aria-expanded={found.length > 0}
@@ -87,6 +91,7 @@ function Finder({ kind, picked, onPick, onClose }) {
                             role="option"
                             aria-selected={i === on}
                             aria-disabled={!one.id}
+                            className={i && isGroup(one.id) !== isGroup(found[i - 1].id) ? 'apart' : undefined}
                             onClick={() => one.id && onPick(one.id)}
                         >
                             {one.id ? <Picture id={one.id} /> : <i />}
@@ -95,7 +100,7 @@ function Finder({ kind, picked, onPick, onClose }) {
                     ))}
                 </ul>
             ) : (
-                <p className="nothing" role="status">{query.trim() ? 'Nothing is called that.' : 'Type a name, a place or a number.'}</p>
+                <p className="nothing" role="status">{query.trim() ? 'Nothing is called that.' : 'Type a place, film, a name or a number.'}</p>
             )}
         </div>
     );
@@ -134,7 +139,7 @@ function NewCode({ onMade }) {
     const { data, act } = useDash();
     const id = useId();
     const [draft, setDraft] = useState({
-        name: '', opens: 'any', files: 1, picked: [], days: 7, devices: 2,
+        name: '', opens: 'any', files: 1, picked: [], much: 0, days: 7, devices: 2,
     });
     const [state, setState] = useState('');
     const nameRef = useRef(null);
@@ -143,10 +148,14 @@ function NewCode({ onMade }) {
 
     const picks = draft.files === PICK;
     const picked = useMemo(() => draft.picked.filter((one) => covers(draft, one)), [draft]);
+    const hasGroup = picked.some(isGroup);
+    const all = countOf(picked);
+    const much = draft.much < all ? draft.much : 0;
+    const picksFiles = hasGroup ? much : picked.length;
     const key = {
         name: draft.name.trim(),
         opens: picks ? picked : draft.opens,
-        files: picks ? picked.length : draft.files,
+        files: picks ? picksFiles : draft.files,
         days: draft.days,
         devices: draft.devices,
     };
@@ -183,6 +192,17 @@ function NewCode({ onMade }) {
                 {picks ? (
                     <div ref={pickedRef}>
                         <Picked key={draft.opens} kind={draft.opens} ids={picked} onChange={set('picked')} />
+                        {hasGroup ? (
+                            <div className="how-many">
+                                <h3>How many of them</h3>
+                                <Choice
+                                    options={[...SOME.filter((one) => one < all).map((one) => [one, one]), [0, `All ${all}`]]}
+                                    on={much}
+                                    onPick={set('much')}
+                                    label="How many of them"
+                                />
+                            </div>
+                        ) : null}
                     </div>
                 ) : null}
             </div>

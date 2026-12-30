@@ -1,12 +1,13 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { filesLeft } from '../../utils/codeRules.mjs';
+import { isGroup } from '../../utils/photoGroups.mjs';
 import { MONTH } from './numbers';
 import {
     Digits, Figures, No, Nothing, Picks, Picture, Yes, hasWorked, useDash,
 } from './parts';
 import { thingFor } from './things';
 import {
-    REFUSED, called, messageFor, nameOf, opensWords, spaced, stateOf, timeLeft, untilWords, when,
+    REFUSED, capital, messageFor, nameOf, opensWords, spaced, stateOf, timeLeft, untilWords, when,
 } from './words';
 
 const COPIED_MS = 1600;
@@ -201,11 +202,11 @@ export function OneCode({ code }) {
     const devices = Object.keys(key.usedOn).length;
     const add = (what, much) => () => act({ do: 'add', code, what, much });
     const limits = [
-        ['Opens', Array.isArray(key.opens) ? key.opens.map(called).join(', ') : opensWords(key)],
+        ['Opens', opensWords(key, Infinity)],
         [
             'Files',
             key.files ? `${filesLeft(key)} of ${key.files} left` : 'no limit',
-            key.files && !Array.isArray(key.opens) && ['+ 1 file', add('files', 1)],
+            key.files && (!Array.isArray(key.opens) || key.opens.some(isGroup)) && ['+ 1 file', add('files', 1)],
         ],
         [
             'Time',
@@ -222,7 +223,7 @@ export function OneCode({ code }) {
         <div className="grow key">
             <div className="name">
                 <h3>{key.name}</h3>
-                <span className={`state${works ? '' : ' out'}`}>{state[0].toUpperCase()}{state.slice(1)}</span>
+                <span className={`state${works ? '' : ' out'}`}>{capital(state)}</span>
             </div>
             <Digits code={code} out={!works} />
             <dl className="limits">

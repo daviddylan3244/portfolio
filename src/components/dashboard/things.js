@@ -1,14 +1,14 @@
 // What a code can be for, to be found by its name.
 import designStacks from '../../data/design-stacks.json';
 import photoInfo from '../../data/photo-info.json';
-import photoManifest from '../../data/photo-manifest.json';
-import photosLeftOut from '../../data/photos-left-out.json';
-import { buildPhotoSearchIndex, searchPhotos } from '../../utils/photoSearch';
-import { itemFor } from '../../utils/storeItems';
-import { isApp } from './words';
+import { isGroup } from '../../utils/photoGroups.mjs';
+import { searchPhotos } from '../../utils/photoSearch';
+import { photoId } from '../../utils/storeItems';
+import {
+    PHOTOS, findGroups, groupOf, wordsOf,
+} from './groups';
+import { isApp, plural } from './words';
 
-const PHOTOS = buildPhotoSearchIndex(photoManifest, photoInfo, photosLeftOut)
-    .filter(({ number }) => itemFor(`photo-${number}`));
 const SOFTWARE = [{ id: 'photo-sorter', kind: 'software', title: 'Photo Sorter', small: 'for Windows or Mac' }];
 // None of the designs can be downloaded yet, so they have no id.
 const DESIGNS = [...new Set(designStacks.flatMap(({ items }) => items).filter(({ cart }) => !cart).map(({ title }) => title))]
@@ -17,6 +17,10 @@ const DESIGNS = [...new Set(designStacks.flatMap(({ items }) => items).filter(({
 // { id, kind, title, small }
 export const thingFor = (id) => {
     if (isApp(id)) return SOFTWARE[0];
+    if (isGroup(id)) {
+        const { title, where, numbers } = groupOf(id);
+        return { id, kind: 'photos', title, small: [where, plural(numbers.length, 'photo')].filter(Boolean).join(' · ') };
+    }
     const number = id.split('-')[1];
     const { title = '', details = '' } = photoInfo[number] || {};
     const place = details.split(' · ')[0];
@@ -29,21 +33,21 @@ export const thingFor = (id) => {
     };
 };
 
-const wordsOf = (text) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 const isNamed = (title, words) => {
     const own = wordsOf(title);
     return words.every((word) => own.some((one) => one.startsWith(word)));
 };
 
-// [those that are called so, those that only have to do with it]
+// [groups and those that are called so, those that only have to do with it]
 const findPhotos = (query, words) => {
+    const groups = findGroups(query).map(({ id }) => thingFor(id));
     // "142" and "photo 142"
     const number = /^\s*(?:photo\s*)?(\d+)\s*$/i.exec(query)?.[1];
     const found = (number && PHOTOS.filter((one) => `${one.number}`.startsWith(number)))
         || (words.length ? searchPhotos(PHOTOS, query) : []);
-    const things = found.map((one) => thingFor(`photo-${one.number}`));
-    return number ? [things, []] : [
-        things.filter(({ title }) => isNamed(title, words)),
+    const things = found.map((one) => thingFor(photoId(one.number)));
+    return number ? [[...things, ...groups], []] : [
+        [...groups, ...things.filter(({ title }) => isNamed(title, words))],
         things.filter(({ title }) => !isNamed(title, words)),
     ];
 };

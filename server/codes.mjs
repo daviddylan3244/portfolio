@@ -7,6 +7,7 @@
 //
 // What the parts mean is in src/utils/codeRules.mjs.
 import { run } from './database.mjs';
+import './photos.mjs';
 
 export const readCodes = (list) => {
   const codes = new Map();
