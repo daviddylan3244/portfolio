@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import HandwrittenTape from './HandwrittenTape';
+import { yankCable } from '../utils/cableYank';
 
 // The code has six digits. Which ones, only the server knows (api/unlock.mjs).
 const LENGTH = 6;
@@ -34,14 +36,42 @@ function Digit({ value, next }) {
   );
 }
 
-// The darkroom's timer: the access code goes in, the red button turns on the light.
-function DarkroomTimer({ lit, gone, onTry }) {
+// Only a finger needs a real field, for the phone's own keys. Password managers put their
+// button on every field that looks like one for a code, so with a keyboard there is none,
+// and the others are told to stay away.
+const NOT_FOR_MANAGERS = {
+  autoComplete: 'off',
+  'data-1p-ignore': 'true',
+  'data-lpignore': 'true',
+  'data-bwignore': 'true',
+  'data-protonpass-ignore': 'true',
+  'data-form-type': 'other',
+};
+
+// The darkroom's timer: the access code goes in, the button turns on the light.
+// off: there is nothing in the cart, so it is unplugged ('before': since the page was opened).
+function DarkroomTimer({ off, some, lit, onTry }) {
   const [digits, setDigits] = useState('');
   const [asking, setAsking] = useState(false);
   const [wrong, setWrong] = useState(false);
   const [again, setAgain] = useState(null);
+  // What the tape says stays on it. The same once more: it gets underlined.
+  const [sign, setSign] = useState({ text: 'Access code', times: 1 });
   const [typing, setTyping] = useState(false);
+  const [touched, setTouched] = useState(() => window.matchMedia('(pointer: coarse)').matches);
   const fieldRef = useRef(null);
+  const formRef = useRef(null);
+  const cableRef = useRef(null);
+  const pulled = Boolean(off) && off !== 'before';
+  useEffect(() => (pulled ? yankCable(cableRef.current) : undefined), [pulled]);
+
+  // What was typed in is gone with everything else.
+  useEffect(() => {
+    if (some) return;
+    setDigits('');
+    setAgain(null);
+    setWrong(false);
+  }, [some]);
 
   // The wrong code blinks for a moment, then it is gone.
   useEffect(() => {
@@ -53,25 +83,10 @@ function DarkroomTimer({ lit, gone, onTry }) {
     return () => clearTimeout(timer);
   }, [wrong]);
 
-  // A number typed anywhere on the page is meant for the timer.
-  useEffect(() => {
-    if (lit) return undefined;
-    const onKey = (event) => {
-      if (!/^\d$/.test(event.key) || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.target.closest?.('input')) return;
-      fieldRef.current?.focus({ preventScroll: true });
-      // At once: the browser itself jumps to the field with the first number, but only
-      // so far that the timer would be cut off.
-      fieldRef.current?.form.scrollIntoView({ block: 'nearest', behavior: 'instant' });
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [lit]);
-
   const full = digits.length === LENGTH && !wrong;
   const onSubmit = async (event) => {
     event.preventDefault();
-    if (lit || wrong || asking) return;
+    if (lit || wrong || asking || !some) return;
     fieldRef.current?.focus({ preventScroll: true });
     if (!digits) return;
     setAgain(null);
@@ -84,66 +99,127 @@ function DarkroomTimer({ lit, gone, onTry }) {
       return;
     }
     setAgain(SAYS[result]);
+    const [text] = SAYS[result];
+    setSign((was) => ({ text, times: was.text === text ? was.times + 1 : 1 }));
     setWrong(result === 'wrong');
   };
 
-  const onChange = (event) => {
-    const typed = event.target.value.replace(/\D/g, '');
+  const change = (value) => {
+    if (lit || asking || !some) return;
+    const typed = value.replace(/\D/g, '');
     // While the wrong code still blinks, the next number starts a new one.
     setDigits((wrong ? typed.slice(digits.length) : typed).slice(0, LENGTH));
     setWrong(false);
     setAgain(null);
   };
 
+  // A number typed anywhere on the page is meant for the timer.
+  const onKey = (event) => {
+    if (lit || !some || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.target.closest?.('input')) return;
+    const here = event.target === fieldRef.current;
+    if (/^\d$/.test(event.key)) {
+      if (!here) {
+        fieldRef.current?.focus({ preventScroll: true });
+        // At once: the browser itself jumps to a field with the first number, but only so
+        // far that the timer would be cut off.
+        formRef.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      }
+      if (!touched) change(digits + event.key);
+    } else if (here && event.key === 'Backspace') {
+      event.preventDefault();
+      change(wrong ? digits : digits.slice(0, -1));
+    } else if (here && event.key === 'Enter') {
+      formRef.current?.requestSubmit();
+    }
+  };
+  const onKeyRef = useRef(onKey);
+  onKeyRef.current = onKey;
+  useEffect(() => {
+    const listen = (event) => onKeyRef.current(event);
+    window.addEventListener('keydown', listen);
+    return () => window.removeEventListener('keydown', listen);
+  }, []);
+
+  const stand = `timer-stand${off ? ' is-off' : ''}${pulled ? ' goes-off' : ''}${lit ? ' is-on' : ''}${asking ? ' is-asking' : ''}`;
+  const field = {
+    ref: fieldRef,
+    className: 'timer-field',
+    'aria-label': 'Access code',
+    'aria-invalid': Boolean(again),
+    onFocus: () => setTyping(true),
+    onBlur: () => setTyping(false),
+  };
+
   return (
-    <form
-      className={`timer${lit ? ' is-on' : ''}${asking ? ' is-asking' : ''}${gone ? ' is-gone' : ''}`}
-      onSubmit={onSubmit}
-      noValidate
-    >
-      <label htmlFor="access-code">{again ? again[0] : 'Access code'}</label>
-      <div className={`timer-display${wrong ? ' is-wrong' : ''}${typing ? ' is-typing' : ''}`}>
-        {Array.from({ length: LENGTH }, (_, i) => (
-          <Digit
-            key={i}
-            value={digits[i] === undefined ? undefined : Number(digits[i])}
-            next={typing && !lit && i === digits.length}
-          />
-        ))}
-        <input
-          id="access-code"
-          ref={fieldRef}
-          type="text"
-          inputMode="numeric"
-          autoComplete="off"
-          enterKeyHint="go"
-          aria-label="Access code"
-          aria-invalid={Boolean(again)}
-          value={digits}
-          readOnly={lit || asking}
-          onChange={onChange}
-          onFocus={() => setTyping(true)}
-          onBlur={() => setTyping(false)}
-          onSelect={(event) => {
-            // Always at the end, like a real display.
-            const { value } = event.target;
-            if (event.target.selectionStart !== value.length) event.target.setSelectionRange(value.length, value.length);
-          }}
-        />
+    <>
+      <div className={stand}>
+        <i className="timer-cable" ref={cableRef} />
+        <i className="timer-top" />
+        <form
+          ref={formRef}
+          className="timer"
+          onSubmit={onSubmit}
+          noValidate
+        >
+          <HandwrittenTape text={sign.text} times={sign.times} />
+          <div
+            className={`timer-display${wrong ? ' is-wrong' : ''}${typing ? ' is-typing' : ''}`}
+            onPointerDown={(event) => setTouched(event.pointerType === 'touch')}
+          >
+            {Array.from({ length: LENGTH }, (_, i) => (
+              <Digit
+                key={i}
+                value={digits[i] === undefined ? undefined : Number(digits[i])}
+                next={typing && !lit && i === digits.length}
+              />
+            ))}
+            {touched ? (
+              <input
+                {...field}
+                {...NOT_FOR_MANAGERS}
+                type="text"
+                inputMode="numeric"
+                enterKeyHint="go"
+                value={digits}
+                readOnly={lit || asking}
+                disabled={!some}
+                onChange={(event) => change(event.target.value)}
+                onSelect={(event) => {
+                  // Always at the end, like a real display.
+                  const { value } = event.target;
+                  if (event.target.selectionStart !== value.length) event.target.setSelectionRange(value.length, value.length);
+                }}
+              />
+            ) : (
+              <div
+                {...field}
+                role="textbox"
+                tabIndex={some ? 0 : -1}
+                aria-readonly={lit || asking}
+                aria-disabled={!some}
+                onPaste={(event) => change(digits + event.clipboardData.getData('text'))}
+              >
+                {digits}
+              </div>
+            )}
+          </div>
+          <button
+            type="submit"
+            className={`timer-button${full ? ' is-ready' : ''}`}
+            aria-label="Turn on the light"
+            aria-pressed={lit}
+            disabled={!some}
+          >
+            <i />
+          </button>
+          <span className="timer-says" role="status">
+            {lit ? 'The light is on. Everything can be downloaded now.' : ''}
+            {again ? again[1] : ''}
+          </span>
+        </form>
       </div>
-      <button
-        type="submit"
-        className={`timer-button${full ? ' is-ready' : ''}`}
-        aria-label="Turn on the light"
-        aria-pressed={lit}
-      >
-        <i />
-      </button>
-      <span className="timer-says" role="status">
-        {lit ? 'The light is on. Everything can be downloaded now.' : ''}
-        {again ? again[1] : ''}
-      </span>
-    </form>
+    </>
   );
 }
 

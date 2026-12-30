@@ -4,6 +4,7 @@
 import { bendAt, createLine, createSheet, shadeOf, turnOf, FULL_SIZE } from './darkroomLine';
 import { createPaint, inFront, EYE } from './darkroomPaint';
 import { createPlainPaint } from './darkroomPlain';
+import { drawLabel } from './labelPicture';
 import { notch } from './pastNotch';
 
 const STEP = 1 / 240;
@@ -11,15 +12,18 @@ const STEP = 1 / 240;
 // it is at full speed by the time it can be seen.
 const ENTER_WAIT = 0.12;
 const RUN_UP = 0.6;
+// So many px of bare rope are between the last empty clothespin and the words that the
+// cart is empty.
+const PINS_AHEAD = 160;
 // So long after it is there everything hangs still.
 const SWINGS = 8;
 // After something was taken off: when the rest starts to move to its new places, and how
 // long that takes.
 const MOVE_WAIT = 0.3;
 const MOVE_LASTS = 0.9;
-const DEVELOP_WAIT = 0.35;
-const DEVELOP_NEXT = 0.3;
-const DEVELOP_LASTS = 5.4;
+const DEVELOP_WAIT = 0.1;
+const DEVELOP_NEXT = 0.12;
+const DEVELOP_LASTS = 2.4;
 // How much of a print's white edge its label covers.
 const STUCK = 0.8;
 // The torn sides of a label (Store.css): how far down each corner is, every second one is
@@ -36,8 +40,20 @@ const LEAST_WIDE = 158;
 // Labels that have to be narrower than this get smaller words, so that most names still
 // fit into one line with their price.
 const LABEL_WIDE = 220;
-// When the cart is cleared, the next print falls this much after the one on its right.
-const NEXT_FALLS = 0.045;
+// When the cart is cleared one thing follows the other: everything falls, and as the last
+// ones reach the floor (so far down the window) the timer's plug is pulled, and the white
+// light comes on. Then the line leaves, and the paper comes in that says the cart is empty. So long each one waits after
+// the one before.
+const FLOOR = 0.8;
+const LIGHT_LASTS = 0.9;
+const LINE_WAIT = 0.3;
+const EMPTY_WAIT = 0.05;
+// All of them let go at about the same time: so much later the last one than the first.
+const LET_GO = 0.14;
+const LET_GO_MOST = 0.7;
+// How they fall (paperFall.js): a mix, in which the next one is always drawn from what is
+// left of this.
+const FALL_MIX = ['drop', 'drop', 'drop', 'swoop', 'swoop', 'swoop', 'flip'];
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 const smooth = (from, to, value) => {
@@ -64,10 +80,26 @@ const flicker = (t) => {
     return a + (b - a) * ((t - t0) / (t1 - t0));
 };
 
-export const createDarkroom = (stage, { still }) => {
+// The same things in another order, in which those next to each other are far apart.
+const mixUp = (all) => {
+    let best = all;
+    let most = -1;
+    for (let n = 0; n < 12; n += 1) {
+        const mixed = all.map((one) => [Math.random(), one]).sort(([a], [b]) => a - b).map(([, one]) => one);
+        const apart = all.slice(1).map((one, i) => Math.abs(mixed.indexOf(one) - mixed.indexOf(all[i])));
+        // not from one side to the other either
+        const score = Math.min(3, ...apart) + 0.01 * apart.reduce((sum, one) => sum + one, 0);
+        if (score > most) [best, most] = [mixed, score];
+    }
+    return best;
+};
+
+// onOff: called when the timer's plug has to be pulled, offLasts seconds before the white
+// light comes on. Both are told whether the timer can be seen. onLight: called when it does.
+export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
     const list = stage.querySelector('.darkroom-goods');
     const covers = [...stage.querySelectorAll('.darkroom-night, .darkroom-safe')];
-    // what falls takes its label along
+    // the label of the print in somebody's hand is in here, above the canvas
     const loose = document.createElement('div');
     loose.className = 'darkroom-loose';
     loose.setAttribute('aria-hidden', 'true');
@@ -83,12 +115,15 @@ export const createDarkroom = (stage, { still }) => {
     let room = null;
     let afterwards = null;
     let falls = [];
+    let untied = [];
+    let mix_ = [];
     let started = false;
     let ended = false;
     let now = 0;
     const shown = new Map();
     const images = new Map();
-    const light = { on: false, since: 0, value: 0, color: 0 };
+    // empty: it is on because the cart was cleared, not because of the right code
+    const light = { on: false, empty: false, since: 0, value: 0, color: 0 };
 
     // ---- the canvas ----
 
@@ -195,7 +230,7 @@ export const createDarkroom = (stage, { still }) => {
 
         // Nothing in the cart: one line of words on a strip of paper, in the middle.
         if (goods[0].note) {
-            stage.removeAttribute('data-full');
+            // (The timer stays as big as it was.)
             const size = low ? 150 : (narrow ? 170 : 230);
             const unit = unitOf(size);
             const above = sagOf(unit) + 9 * pinSizeOf(unit) + labelOf(goods[0].id).offsetHeight / 2;
@@ -344,15 +379,16 @@ export const createDarkroom = (stage, { still }) => {
     // enter: everything comes in from the left. keep: something was added or taken off,
     // and the rest moves to its new place. Otherwise the window has changed.
     const build = (enter, keep = false) => {
-        const was = lines;
+        const was = lines.filter((line) => !line.loose);
         falls = [];
+        untied = [];
         const left = leftNow();
         const ropes = new Map(was.map((line) => [line, seenRope(line, left)]));
         const at = new Map();
         was.forEach((line) => line.sheets.forEach((sheet) => {
             if (!sheet.falling) at.set(sheet.id, { line, sheet, seen: seenSheet(sheet, left) });
         }));
-        const timer = keep ? stage.querySelector('.timer') : null;
+        const timer = keep || (enter && lines.length) ? stage.querySelector('.timer') : null;
         const timerWas = timer?.getBoundingClientRect();
         const scrolled = window.scrollY;
         drag.id = null;
@@ -445,12 +481,24 @@ export const createDarkroom = (stage, { still }) => {
         const farOf = ({ sheets: [first] }) => (
             (first.note ? room.width - first.goal : first.goal) + first.width / 2 + 40 + RUN_UP * plan.size
         );
-        const farthest = Math.max(...lines.filter((line) => line.seenAt < bottom).map(farOf));
+        // The empty clothespins leave with the rope as the new things come in on it.
+        const pins = enter ? was.flatMap((line) => line.pins.map((pin) => ({ ...pin, before: ropes.get(line) }))) : [];
+        // The last of them is gone before the words come into the picture.
+        const [{ sheets: [note] }] = lines;
+        const until = note.note ? room.width - note.goal + note.width / 2 + PINS_AHEAD : 0;
+        const farthest = Math.max(
+            ...lines.filter((line) => line.seenAt < bottom).map(farOf),
+            ...pins.map((pin) => pin.x + 40 + until),
+        );
         lines.forEach((line, r) => {
             const { source, goesOn } = line;
             if (!line.awake || goesOn) {
                 const far = line.seenAt < bottom ? farthest : farOf(line);
                 line.haulIn(far, ENTER_WAIT, line.sheets[0].note ? 1 : -1);
+                if (!r) {
+                    line.leaving = pins;
+                    line.leavingFrom = line.rope.u;
+                }
                 for (let t = 0; goesOn && t < source.time; t += STEP) line.move(STEP);
                 if (goesOn) line.until = line.hauledAt;
                 return;
@@ -490,6 +538,32 @@ export const createDarkroom = (stage, { still }) => {
             sheet.y -= jump;
             lines[0].sheets.push(sheet);
         }));
+        // The timer goes from where it was to where it is now.
+        const moveTimer = () => {
+            if (!timerWas?.width) return;
+            const is = timer.getBoundingClientRect();
+            const [x, y] = [
+                timerWas.left + timerWas.width / 2 - is.left - is.width / 2,
+                timerWas.top + timerWas.height / 2 - is.top - is.height / 2,
+            ];
+            const grow = timerWas.width / is.width;
+            if (Math.hypot(x, y) < 0.5 && Math.abs(timerWas.width - is.width) < 0.5) return;
+            // Around the middle of the timer, so that its cable and its top go along.
+            const on = timer.parentElement.getBoundingClientRect();
+            const middle = `${is.left + is.width / 2 - on.left}px ${is.top + is.height / 2 - on.top}px`;
+            stage.querySelectorAll('.timer-stand').forEach((stand) => {
+                stand.style.transformOrigin = middle;
+                stand.animate?.([
+                    { transform: `translate(${x}px, ${y}px) scale(${grow})` },
+                    { transform: 'none' },
+                ], {
+                    delay: MOVE_WAIT * 1000,
+                    duration: MOVE_LASTS * 1000,
+                    easing: 'cubic-bezier(0.45, 0, 0.55, 1)',
+                    fill: 'backwards',
+                });
+            });
+        };
         if (!keep) {
             change = null;
             if (enter && was.length) {
@@ -504,6 +578,7 @@ export const createDarkroom = (stage, { still }) => {
                 change = { since: now - MOVE_WAIT, leaving };
                 goOn();
             }
+            moveTimer();
             if (!enter) show();
             return;
         }
@@ -531,24 +606,7 @@ export const createDarkroom = (stage, { still }) => {
             leaving,
         };
         goOn();
-        if (timerWas?.width) {
-            const is = timer.getBoundingClientRect();
-            const [x, y] = [
-                timerWas.left + timerWas.width / 2 - is.left - is.width / 2,
-                timerWas.top + timerWas.height / 2 - is.top - is.height / 2,
-            ];
-            if (Math.hypot(x, y) > 0.5 || Math.abs(timerWas.width - is.width) > 0.5) {
-                timer.animate?.([
-                    { transform: `translate(${x}px, ${y}px) scale(${timerWas.width / is.width})` },
-                    { transform: 'none' },
-                ], {
-                    delay: MOVE_WAIT * 1000,
-                    duration: MOVE_LASTS * 1000,
-                    easing: 'cubic-bezier(0.45, 0, 0.55, 1)',
-                    fill: 'backwards',
-                });
-            }
-        }
+        moveTimer();
         show();
     };
 
@@ -610,6 +668,19 @@ export const createDarkroom = (stage, { still }) => {
             el.style.opacity = 1 - light.value;
         });
         return true;
+    };
+
+    const lightUp = (empty) => {
+        if (light.on) return;
+        Object.assign(light, { on: true, empty, since: now });
+        wake();
+    };
+    // Something new has to develop under the red light.
+    const lightDown = () => {
+        Object.assign(light, { on: false, empty: false, value: 0, color: 0 });
+        covers.forEach((el) => {
+            el.style.opacity = '';
+        });
     };
 
     // ---- labels ----
@@ -678,14 +749,25 @@ export const createDarkroom = (stage, { still }) => {
             sheets: line.sheets.map((sheet) => seenSheet(sheet, left)),
             ropeAt: seenRope(line, left),
             wayAt: line.wayAt,
+            loose: line.loose,
             thick: line.thick,
             unit: line.unit,
             pinSize: line.pinSize,
         })) : lines;
+        // clothespins whose print is gone
+        lines.forEach((line, r) => {
+            const old = (line.leaving || []).map((pin) => {
+                const x = pin.x + line.rope.u - line.leavingFrom;
+                return { ...pin, at: { x, y: mix(line.ropeAt(x).y, pin.before(x).y, left) } };
+            }).filter(({ at }) => at.x > -40);
+            seen[r].bare = line.loose ? line.loose.pins : [...line.pins, ...old];
+            seen[r].pinAt = line.loose ? line.loose.pinAt : (pin) => pin.at || { x: pin.x + line.rope.u, y: seen[r].ropeAt(pin.x + line.rope.u).y };
+        });
         const last = lines[lines.length - 1];
         const leaving = left ? change.leaving.map(({ before }) => ({
             ...seen[seen.length - 1],
             sheets: [],
+            bare: [],
             ropeAt: seenRope({ ropeAt: last.ropeAt, before }, left),
         })) : [];
         // The one in somebody's hand is in front of all the others and their labels: then the
@@ -693,7 +775,9 @@ export const createDarkroom = (stage, { still }) => {
         const front = inFront(lines);
         const [top] = front[front.length - 1] || [];
         const sizes = new Map();
-        if (top) {
+        const falling = lines.some((line) => line.sheets.some((sheet) => sheet.falling || sheet.took));
+        stage.toggleAttribute('data-falling', falling);
+        if (top || falling) {
             lines.forEach((line) => line.sheets.forEach(({ label }) => {
                 if (label) sizes.set(label, [label.offsetWidth, label.offsetHeight]);
             }));
@@ -706,7 +790,7 @@ export const createDarkroom = (stage, { still }) => {
             const tape = tapeOn(sheet, one);
             hang(label, sheet, tape);
             if (sheet.falling) return;
-            if (top && sheet !== top) one.hole = outlineOf(sheet, tape, sizes.get(label));
+            if ((top || falling) && sheet !== top) one.hole = outlineOf(sheet, tape, sizes.get(label));
             const layer = sheet === top ? '3' : (sheet.front ? '1' : '');
             if (label.style.zIndex !== layer) label.style.zIndex = layer;
         }));
@@ -718,7 +802,17 @@ export const createDarkroom = (stage, { still }) => {
     // From where it is seen right now.
     const fall = (line, sheet) => {
         Object.assign(sheet, seenSheet(sheet, leftNow()), { from: null, free: false, carried: 0, front: 0 });
-        line.drop(sheet);
+        // To either side, but not out of the picture.
+        const off = (sheet.x - room.width / 2) / room.width;
+        const way = Math.abs(off) > 0.24 ? -Math.sign(off) : Math.sign(Math.random() - 0.5);
+        if (!mix_.length) mix_ = [...FALL_MIX];
+        const [style] = mix_.splice(Math.floor(Math.random() * mix_.length), 1);
+        line.drop(sheet, style, way);
+    };
+
+    const isTimerSeen = () => {
+        const { top, height } = stage.querySelector('.timer').getBoundingClientRect();
+        return top + height * 0.6 < window.innerHeight && top + height > 0;
     };
 
     const forget = (line, sheet) => {
@@ -727,21 +821,25 @@ export const createDarkroom = (stage, { still }) => {
         line.sheets.splice(line.sheets.indexOf(sheet), 1);
     };
 
-    // Returns whether everything has fallen past the middle.
+    // Returns how far it is: 2 everything is gone, 1 the last ones are at the floor.
     const goOnFalling = () => {
         falls = falls.filter(({ line, sheet, at }) => {
             if (now < at) return true;
             fall(line, sheet);
             return false;
         });
+        const bottom = window.innerHeight - stage.getBoundingClientRect().top;
+        const zipping = untied.some(({ loose: rope }) => !rope.done && rope.isSeen(room.width, bottom));
         const falling = lines.flatMap((line) => line.sheets.filter((sheet) => sheet.falling).map((sheet) => [line, sheet]));
-        if (!falling.length) return !falls.length;
+        if (!falling.length) return falls.length || zipping ? 0 : 2;
         // Gone is what is below everything that can be seen, also on a taller page.
-        const bottom = Math.min(room.height, window.innerHeight - stage.getBoundingClientRect().top);
+        const low = Math.min(room.height, bottom);
+        const down = falling.every(([, sheet]) => sheet.falling.y > low * FLOOR);
         falling.forEach(([line, sheet]) => {
-            if (sheet.y > bottom + 60 || sheet.falling.lasts > 4) forget(line, sheet);
+            const long = Math.hypot(sheet.width, sheet.height) / 2 + (sheet.took || 0);
+            if (sheet.falling.y > low + long * 0.6 || sheet.falling.lasts > 12) forget(line, sheet);
         });
-        return !falls.length && falling.every(([, sheet]) => sheet.y > 0.58 * bottom);
+        return down && !falls.length ? 1 : 0;
     };
 
     // ---- the clock ----
@@ -749,6 +847,8 @@ export const createDarkroom = (stage, { still }) => {
     let request = 0;
     let last = 0;
     let calm = 0;
+    // when the last one of the things that come afterwards began
+    let went = 0;
 
     const frame = (at) => {
         request = 0;
@@ -764,16 +864,21 @@ export const createDarkroom = (stage, { still }) => {
                 if (!sheet.held && !sheet.loose) sheet.front = 0;
             });
         });
-        if (goOnFalling() && afterwards) {
-            const go = afterwards;
-            afterwards = null;
-            go();
+        const [next] = afterwards || [];
+        const down = goOnFalling();
+        if (next && (down === 2 || (down && next.atFloor))) {
+            next.at = next.at || Math.max(now, (next.since ? went : now) + next.wait);
+            if (now >= next.at) {
+                afterwards = afterwards.length > 1 ? afterwards.slice(1) : null;
+                went = now;
+                next.go();
+            }
         }
         const developing = develop(dt);
         const shining = shine();
         show();
         const lively = !still && lines.some((line) => line.awake && line.liveliness > 2.5);
-        calm = lively || developing || shining || change ? 0 : calm + 1;
+        calm = lively || developing || shining || change || afterwards ? 0 : calm + 1;
         if (calm < 12) request = requestAnimationFrame(frame);
     };
 
@@ -920,6 +1025,16 @@ export const createDarkroom = (stage, { still }) => {
         if (same && pane.clientHeight === room.screen) return;
         // On some phones the keyboard makes the window lower. That is not another room.
         if (same && document.activeElement?.matches('.timer input')) return;
+        // In the middle of clearing the cart: then everything is as it is afterwards, only the
+        // light still has to come on.
+        if (afterwards) {
+            if (afterwards[0].atFloor) {
+                went = now;
+                afterwards[0].go();
+            }
+            const left = afterwards.filter((one) => one.isLight);
+            afterwards = left.length ? left : null;
+        }
         build(false);
         wake();
     };
@@ -950,35 +1065,72 @@ export const createDarkroom = (stage, { still }) => {
                 shown.delete(id);
             });
             if (!added.length && !gone.length) return;
-            lines.forEach((line, r) => [...line.sheets].forEach((sheet, i) => {
+            if (light.empty && !goods[0].note) lightDown();
+            // All at about the same time, in no order: neighbors not right after each other.
+            const all = lines.flatMap((line) => line.sheets).filter((sheet) => !sheet.falling);
+            const order = mixUp(all);
+            const lasts = Math.min(LET_GO_MOST, LET_GO * all.length);
+            const waitOf = (sheet) => (lasts * (order.indexOf(sheet) + 0.8 * Math.random())) / all.length;
+            lines.forEach((line) => [...line.sheets].forEach((sheet) => {
                 if (has.includes(sheet.id) || sheet.falling) return;
                 if (!sheet.took) sheet.label = null;
                 if (!line.awake) forget(line, sheet);
-                else if (fresh && i + r && !still) falls.push({ line, sheet, at: now + NEXT_FALLS * (i + r) });
+                else if (fresh && order.length > 1 && !still) falls.push({ line, sheet, at: now + 0.06 + waitOf(sheet) });
                 else fall(line, sheet);
             }));
             // Nothing is left of what was here: the new things come in once it is gone.
             // One that comes from another window of the site is simply there.
-            if (fresh && !still) afterwards = () => build(true);
-            else build(false, !still);
+            const seen = isTimerSeen();
+            const comeOn = () => {
+                lightUp(true);
+                onLight();
+            };
+            if (fresh && !still) {
+                afterwards = goods[0].note ? [
+                    { atFloor: true, wait: 0, go: () => onOff(seen) },
+                    { since: true, isLight: true, wait: offLasts(seen), go: comeOn },
+                    {
+                        since: true,
+                        wait: LIGHT_LASTS + (lines.length > 1 ? LINE_WAIT : 0),
+                        // One line is enough for the paper: any other one leaves.
+                        go: () => {
+                            untied = lines.slice(0, -1);
+                            untied.forEach((line) => line.letGoOfRope());
+                        },
+                    },
+                    { wait: EMPTY_WAIT, go: () => build(true) },
+                ] : [{ wait: 0.1, go: () => build(true) }];
+            } else {
+                build(false, !still);
+                if (goods[0].note) {
+                    onOff(seen);
+                    comeOn();
+                }
+            }
+            // At once, or the labels would be gone for a moment.
+            show();
             wake();
         },
 
-        // Called before a label is gone: the falling sheet takes a copy of it along.
+        // Called before a label is gone: the falling sheet takes a picture of it along.
         take(id) {
             const sheet = lines.flatMap((line) => line.sheets).find((one) => one.id === id);
             if (!sheet?.label || still) return;
-            const copy = sheet.label.cloneNode(true);
-            loose.append(copy);
-            sheet.label = copy;
-            sheet.took = true;
+            const edge = sheet.white[3];
+            const picture = drawLabel(sheet.label, 2 * Math.min(window.devicePixelRatio || 1, 2));
+            paint.setTape(id, picture.canvas, {
+                left: (sheet.width - picture.width) / 2,
+                top: sheet.height - STUCK * edge,
+                width: picture.width,
+                height: picture.height,
+                tilt: (sheet.tilt * Math.PI) / 180,
+            });
+            sheet.took = picture.height;
+            sheet.label = null;
         },
 
         turnOn() {
-            if (light.on) return;
-            light.on = true;
-            light.since = now;
-            wake();
+            lightUp(false);
         },
 
         async start() {

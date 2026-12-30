@@ -18,7 +18,7 @@ uniform vec3 uAt;
 vec4 seen(vec3 place) {
   float near = 1. - place.z / ${EYE}.;
   vec2 screen = uStage.zw + (place.xy - uStage.zw) / near;
-  return vec4((screen / uStage.xy * 2. - 1.) * vec2(1., -1.) * near, 0., near);
+  return vec4((screen / uStage.xy * 2. - 1.) * vec2(1., -1.) * near, -place.z / 2000. * near, near);
 }
 `;
 
@@ -123,10 +123,14 @@ void main() {
   bool back = n.z < 0.;
   if (back) {
     n = -n;
-    sheet = vec3(.93, .915, .885);
+    sheet = vec3(.885, .86, .81);
   }
   vec3 eye = normalize(vec3(uStage.zw - vPlace.xy, ${EYE}. - vPlace.z));
-  float shade = shadeOf(n) * mix(.8, 1., lit);
+  float shade = shadeOf(n);
+  shade = max(shade, mix(shade, .78, .55));
+  // Turned over it gets the light that comes back from the walls.
+  if (back) shade = mix(.74, 1.08, (shade - .42) / .74) + .05 * (vAt.y - .5);
+  shade *= mix(.8, 1., lit);
   // the lamp's reflection, which runs over the glossy paper as it moves
   float gloss = max(dot(reflect(-eye, n), normalize(vec3(-.42, -.5, .76))), 0.);
   gloss = (pow(gloss, 22.) * .24 + pow(gloss, 140.) * .14) * mix(.55, 1., lit);
@@ -147,7 +151,7 @@ void main() {
   vec2 at = aAt * (1. + 2. * more) - more;
   vec3 place = uTurn * onPaper(at) + uAt;
   // Down to the wall, away from the lamp. Without a wall it stays where it is.
-  float up = uCast.z > 0. ? place.z + uCast.z : 0.;
+  float up = uCast.z > 0. ? max(place.z + uCast.z, 2.) : 0.;
   place += vec3(uCast.xy * (uCast.z > 0. ? up : 1.), -up);
   vPx = at * uSize;
   gl_Position = seen(place);
@@ -166,6 +170,44 @@ vec2 ramp(vec2 x) {
 void main() {
   vec2 dark = ramp(vPx / uSoft) - ramp((vPx - uSize) / uSoft);
   color = vec4(0., 0., 0., dark.x * dark.y * uDark);
+}`;
+
+// The label of a sheet that falls: it bends on with the paper it sticks to.
+const TAPE_VERTEX = `${HEAD}${PAPER}
+uniform vec4 uTape;
+uniform vec2 uTilt;
+in vec2 aAt;
+out vec2 vAt;
+out vec3 vFacing;
+void main() {
+  vec2 px = aAt * uTape.zw;
+  vec2 at = (uTape.xy + vec2(px.x * uTilt.x - px.y * uTilt.y, px.x * uTilt.y + px.y * uTilt.x)) / uSize;
+  // A label may be wider than its paper: out there it goes straight on.
+  vec2 on = clamp(at, vec2(.02, .5), vec2(.98, 1.05));
+  const float E = .02;
+  float across = (bend(on + vec2(E, 0.)) - bend(on - vec2(E, 0.))) / (2. * E);
+  float down = (bend(on + vec2(0., E)) - bend(on - vec2(0., E))) / (2. * E);
+  vFacing = uTurn * normalize(vec3(-across / uSize.x, -down / uSize.y, 1.));
+  vAt = aAt;
+  gl_Position = seen(uTurn * vec3(onPaper(at).xy, bend(on) + (at.x - on.x) * across + (at.y - on.y) * down + 1.) + uAt);
+}`;
+
+const TAPE_PIXEL = `#version 300 es
+precision highp float;
+uniform sampler2D uPicture;
+in vec2 vAt;
+in vec3 vFacing;
+out vec4 color;
+void main() {
+  vec4 tape = texture(uPicture, vAt, -.5);
+  vec3 n = normalize(vFacing);
+  if (n.z < 0.) {
+    n = -n;
+    tape.rgb = vec3(.86, .81, .69) * tape.a;
+  }
+  float shade = clamp(1. + (max(dot(n, vec3(-.3, -.5, .81)), 0.) / .81 - 1.) * 1.65, .42, 1.16);
+  shade = max(shade, mix(shade, .78, .55));
+  color = vec4(tape.rgb * shade, tape.a);
 }`;
 
 const ROPE_VERTEX = `#version 300 es
@@ -314,7 +356,7 @@ export const drawPin = () => {
 };
 
 export const createPaint = (canvas) => {
-    const gl = canvas.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: true });
+    const gl = canvas.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: true, depth: true });
     if (!gl) return null;
 
     const compile = (type, source) => {
@@ -348,11 +390,13 @@ export const createPaint = (canvas) => {
     let ropeProgram;
     let pinProgram;
     let holeProgram;
+    let tapeProgram;
     try {
         sheetProgram = build(SHEET_VERTEX, SHEET_PIXEL, 'aAt');
         shadowProgram = build(SHADOW_VERTEX, SHADOW_PIXEL, 'aAt');
         ropeProgram = build(ROPE_VERTEX, ROPE_PIXEL, 'aRope');
         pinProgram = build(PIN_VERTEX, PIN_PIXEL, 'aAt');
+        tapeProgram = build(TAPE_VERTEX, TAPE_PIXEL, 'aAt');
         holeProgram = build(HOLE_VERTEX, HOLE_PIXEL, 'aAt');
     } catch (error) {
         console.error(error);
@@ -417,6 +461,7 @@ export const createPaint = (canvas) => {
     const pinPicture = load(drawPin());
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     const pictures = new Map();
+    const tapes = new Map();
 
     const stage = { width: 1, height: 1, eyeX: 0, eyeY: 0, sharp: 1 };
     const use = ({ program, at }) => {
@@ -426,7 +471,7 @@ export const createPaint = (canvas) => {
     };
     const place = (at, sheet, turn) => {
         gl.uniformMatrix3fv(at.uTurn, false, turn);
-        gl.uniform3f(at.uAt, sheet.x, sheet.y, 0);
+        gl.uniform3f(at.uAt, sheet.x, sheet.y, sheet.z || 0);
         gl.uniform2f(at.uSize, sheet.width, sheet.height);
         gl.uniform2f(at.uClip, sheet.clip, sheet.hold);
         gl.uniform4f(at.uBend, sheet.curl, sheet.lag, sheet.twist, sheet.wave);
@@ -434,20 +479,9 @@ export const createPaint = (canvas) => {
     };
     const drawNet = () => gl.drawElements(gl.TRIANGLES, corners.length, gl.UNSIGNED_SHORT, 0);
 
-    const drawRope = (line, thick) => {
-        const every = 5;
-        const count = Math.ceil(stage.width / every) + 3;
-        if (ropePoints.length < count * 8) ropePoints = new Float32Array(count * 8);
+    const strokeRope = (count, thick, unit) => {
         const wide = thick / 2 + 1;
-        const soft = 5 * line.unit + 2;
-        for (let i = 0; i < count; i += 1) {
-            const x = (i - 1) * every;
-            const { y, slope } = line.ropeAt(x);
-            const way = line.wayAt(x);
-            const long = Math.hypot(1, slope);
-            const [nx, ny] = [-slope / long, 1 / long];
-            ropePoints.set([x - nx, y - ny, x - way, -1, x + nx, y + ny, x - way, 1], i * 8);
-        }
+        const soft = 5 * unit + 2;
         const at = use(ropeProgram);
         gl.bindVertexArray(ropeNet);
         gl.bindBuffer(gl.ARRAY_BUFFER, ropeBuffer);
@@ -473,6 +507,37 @@ export const createPaint = (canvas) => {
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, count * 2);
     };
 
+    const drawRope = (line, thick) => {
+        const every = 5;
+        const count = Math.ceil(stage.width / every) + 3;
+        if (ropePoints.length < count * 8) ropePoints = new Float32Array(count * 8);
+        for (let i = 0; i < count; i += 1) {
+            const x = (i - 1) * every;
+            const { y, slope } = line.ropeAt(x);
+            const way = line.wayAt(x);
+            const long = Math.hypot(1, slope);
+            const [nx, ny] = [-slope / long, 1 / long];
+            ropePoints.set([x - nx, y - ny, x - way, -1, x + nx, y + ny, x - way, 1], i * 8);
+        }
+        strokeRope(count, thick, line.unit);
+    };
+
+    // The same for one that hangs loose: from point to point, wherever they are.
+    const drawLoose = ({ x, y, along }, thick, unit) => {
+        const count = x.length;
+        if (ropePoints.length < count * 8) ropePoints = new Float32Array(count * 8);
+        let at = -along;
+        for (let i = 0; i < count; i += 1) {
+            const [a, b] = [Math.max(0, i - 1), Math.min(count - 1, i + 1)];
+            const [dx, dy] = [x[b] - x[a], y[b] - y[a]];
+            const long = Math.hypot(dx, dy) || 1;
+            const [nx, ny] = [-dy / long, dx / long];
+            if (i) at += Math.hypot(x[i] - x[i - 1], y[i] - y[i - 1]);
+            ropePoints.set([x[i] - nx, y[i] - ny, at, -1, x[i] + nx, y[i] + ny, at, 1], i * 8);
+        }
+        strokeRope(count, thick, unit);
+    };
+
     // While a print passes in front of the others the canvas lies over their labels. Each
     // of those is seen through a hole, given as its outline.
     const cut = ({ hole }) => {
@@ -495,7 +560,7 @@ export const createPaint = (canvas) => {
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         gl.bindTexture(gl.TEXTURE_2D, pinPicture);
-        [sheetProgram, shadowProgram, pinProgram].forEach((program) => {
+        [sheetProgram, shadowProgram, pinProgram, tapeProgram].forEach((program) => {
             const at = use(program);
             gl.bindVertexArray(net);
             gl.uniform2f(at.uSize, 1, 1);
@@ -536,8 +601,16 @@ export const createPaint = (canvas) => {
             copy.width = 0;
         },
         hasPicture: (id) => pictures.has(id),
+        // The label of a sheet, drawn (labelPicture.js), and where on the paper it sticks.
+        setTape(id, canvas_, where) {
+            gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+            tapes.set(id, { texture: load(canvas_), ...where });
+            gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        },
         forget(id) {
             gl.deleteTexture(pictures.get(id) || null);
+            gl.deleteTexture(tapes.get(id)?.texture || null);
+            tapes.delete(id);
             pictures.delete(id);
         },
 
@@ -547,7 +620,8 @@ export const createPaint = (canvas) => {
             gl.clear(gl.COLOR_BUFFER_BIT);
             gl.enable(gl.BLEND);
             gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-            const isNear = (sheet) => (
+            const isFree = (sheet) => Boolean(sheet.falling);
+            const isNear = (sheet) => isFree(sheet) || (
                 sheet.x > -sheet.width - 60 && sheet.x < stage.width + sheet.width + 60 && sheet.y < stage.height + 40
             );
             const drawShadows = (sheets) => {
@@ -557,10 +631,50 @@ export const createPaint = (canvas) => {
                 gl.uniform1f(at.uDark, 0.5);
                 sheets.forEach((sheet) => {
                     place(at, sheet, turnOf(sheet));
-                    gl.uniform1f(at.uSoft, (12 + 3 * Math.abs(Math.sin(sheet.pitch))) * (0.4 + 0.6 * sheet.unit));
+                    // The further it is from the wall, the softer. Seen on its edge it hardly has one.
+                    const far = isFree(sheet) ? Math.max(0, sheet.falling.paper.p[2]) : 0;
+                    const flat = isFree(sheet) ? Math.abs(sheet.pose[8] + 0.36 * sheet.pose[7]) : 1;
+                    gl.uniform1f(at.uDark, 0.5 * Math.min(1, 0.12 + 1.5 * flat) * (1 - 0.35 * Math.min(1, far / 180)));
+                    gl.uniform1f(at.uSoft, (12 + 0.14 * far + 3 * Math.abs(Math.sin(sheet.pitch))) * (0.4 + 0.6 * sheet.unit));
                     drawNet();
                 });
             };
+            const drawPinAt = (x, y, turn, big, flip) => {
+                const at = use(pinProgram);
+                gl.bindTexture(gl.TEXTURE_2D, pinPicture);
+                gl.uniformMatrix3fv(at.uTurn, false, turn);
+                gl.uniform3f(at.uAt, x, y, 0);
+                gl.uniform4f(at.uPin, PIN.width * big, PIN.top * big, PIN.height * big, flip ? -1 : 1);
+                drawNet();
+            };
+            const drawTape = (sheet) => {
+                const tape = tapes.get(sheet.id);
+                if (!tape) return;
+                const at = use(tapeProgram);
+                place(at, sheet, turnOf(sheet));
+                gl.bindTexture(gl.TEXTURE_2D, tape.texture);
+                gl.uniform4f(at.uTape, tape.left, tape.top, tape.width, tape.height);
+                gl.uniform2f(at.uTilt, Math.cos(tape.tilt), Math.sin(tape.tilt));
+                drawNet();
+            };
+            const drawEmptyPins = (line) => (line.bare || []).forEach((pin) => {
+                const { x, y, lean = pin.lean } = line.pinAt(pin);
+                const [c, s] = [Math.cos(lean), Math.sin(lean)];
+                const turn = [c, -s, 0, s, c, 0, 0, 0, 1];
+                const at = use(shadowProgram);
+                gl.bindVertexArray(net);
+                gl.uniformMatrix3fv(at.uTurn, false, turn);
+                gl.uniform3f(at.uAt, x, y, 0);
+                gl.uniform2f(at.uSize, 10 * line.pinSize, 48 * line.pinSize);
+                gl.uniform2f(at.uClip, 0, -16 * line.pinSize);
+                gl.uniform4f(at.uBend, 0, 0, 0, 0);
+                gl.uniform4f(at.uBendMore, 0, 0, 0, 1);
+                gl.uniform4f(at.uCast, 0.1, 0.36, WALL, 0);
+                gl.uniform1f(at.uSoft, 5 * line.pinSize);
+                gl.uniform1f(at.uDark, 0.42);
+                drawNet();
+                drawPinAt(x, y, turn, line.pinSize, pin.flip);
+            });
             const drawSheet = (sheet, big) => {
                 gl.bindVertexArray(net);
                 let at = use(sheetProgram);
@@ -571,6 +685,8 @@ export const createPaint = (canvas) => {
                 gl.uniform4f(at.uLook, picture ? sheet.shown : 0, color, light, sheet.seed % 97);
                 gl.uniform1f(at.uUnit, sheet.unit);
                 drawNet();
+                drawTape(sheet);
+                if (isFree(sheet)) return;
 
                 // the clothespin, and its shadow on the paper
                 const turn = turnOf({ ...sheet, askew: sheet.askew + sheet.pinLean, yaw: sheet.yaw * 0.6 });
@@ -593,19 +709,28 @@ export const createPaint = (canvas) => {
                 drawNet();
             };
             lines.forEach((line) => {
-                const hanging = line.sheets.filter((sheet) => !sheet.falling && !sheet.front && isNear(sheet));
+                const hanging = line.sheets.filter((sheet) => !isFree(sheet) && !sheet.front && isNear(sheet));
                 drawShadows(hanging);
-                drawRope(line, line.thick);
+                if (line.loose) drawLoose(line.loose, line.thick, line.unit);
+                else drawRope(line, line.thick);
+                drawEmptyPins(line);
                 hanging.forEach((sheet) => drawSheet(sheet, line.pinSize));
             });
+            const holes = lines.flatMap((line) => line.sheets.filter((sheet) => !sheet.falling && !sheet.front && sheet.hole));
+            holes.forEach(cut);
             // What falls is in front of everything, also of a second line.
-            lines.forEach((line) => {
-                const falling = line.sheets.filter((sheet) => sheet.falling && isNear(sheet));
-                drawShadows(falling);
-                falling.forEach((sheet) => drawSheet(sheet, line.pinSize));
+            // Those further away first; a sheet that bends over itself needs the depth.
+            const falling = lines.flatMap((line) => line.sheets.filter(isFree))
+                .sort((a, b) => a.falling.paper.p[2] - b.falling.paper.p[2]);
+            drawShadows(falling);
+            gl.enable(gl.DEPTH_TEST);
+            gl.depthFunc(gl.LEQUAL);
+            falling.forEach((sheet) => {
+                gl.clear(gl.DEPTH_BUFFER_BIT);
+                drawSheet(sheet, 1);
             });
+            gl.disable(gl.DEPTH_TEST);
             const front = inFront(lines);
-            if (front.length) lines.forEach((line) => line.sheets.forEach((sheet) => sheet.front || cut(sheet)));
             front.forEach(([sheet, big]) => {
                 drawShadows([sheet]);
                 drawSheet(sheet, big);

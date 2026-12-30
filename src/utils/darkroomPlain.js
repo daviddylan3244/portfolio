@@ -26,6 +26,7 @@ export const createPlainPaint = (canvas) => {
     const pin = drawPin();
     const soft = drawSoft();
     const pictures = new Map();
+    const tapes = new Map();
     const stage = { width: 1, height: 1, sharp: 1 };
 
     // From here on the paper lies straight, with its clip at 0, 0.
@@ -43,7 +44,9 @@ export const createPlainPaint = (canvas) => {
     };
 
     const drawShadow = (sheet) => {
-        lie(sheet, 0.1 * WALL, 0.36 * WALL);
+        // What falls is further away from the wall.
+        const far = WALL + (sheet.falling ? Math.max(0, sheet.z) : 0);
+        lie(sheet, 0.1 * far, 0.36 * far);
         shadow(-sheet.width / 2 - sheet.clip, sheet.hold, sheet.width, sheet.height, 0.5);
     };
 
@@ -65,17 +68,45 @@ export const createPlainPaint = (canvas) => {
         c.fillStyle = `rgba(0, 0, 0, ${dark.toFixed(3)})`;
         c.fillRect(left, top, sheet.width, sheet.height);
 
+        // The label of a sheet that falls, or is about to.
+        const tape = tapes.get(sheet.id);
+        if (tape) {
+            c.translate(left + tape.left, top + tape.top);
+            c.rotate(tape.tilt);
+            c.drawImage(tape.canvas, 0, 0, tape.width, tape.height);
+            if (back) {
+                c.fillStyle = '#d3c6a9';
+                c.fillRect(0, 0, tape.width, tape.height);
+            }
+        }
+        if (sheet.falling) return;
         lie({ ...sheet, askew: sheet.askew + sheet.pinLean, yaw: sheet.yaw * 0.6 });
         shadow(-4 * big, 10 * big, 11 * big, 27 * big, 0.35);
         if (sheet.pinFlip) c.scale(-1, 1);
         c.drawImage(pin, (-PIN.width / 2) * big, PIN.top * big, PIN.width * big, PIN.height * big);
     };
 
+    const drawEmptyPins = (line) => line.bare.forEach((one) => {
+        const { x, y, lean = one.lean } = line.pinAt(one);
+        const big = line.pinSize;
+        const put = (right, down) => {
+            c.setTransform(stage.sharp, 0, 0, stage.sharp, 0, 0);
+            c.translate(x + right, y + down);
+            c.rotate(-lean);
+        };
+        put(0.1 * WALL, 0.36 * WALL);
+        shadow(-5 * big, -16 * big, 10 * big, 48 * big, 0.42);
+        put(0, 0);
+        if (one.flip) c.scale(-1, 1);
+        c.drawImage(pin, (-PIN.width / 2) * big, PIN.top * big, PIN.width * big, PIN.height * big);
+    });
+
     const drawRope = (line) => {
-        const { thick } = line;
+        const { thick, loose } = line;
         c.setTransform(stage.sharp, 0, 0, stage.sharp, 0, 0);
         const path = new Path2D();
-        for (let x = -10; x < stage.width + 10; x += 6) path.lineTo(x, line.ropeAt(x).y);
+        if (loose) loose.x.forEach((x, i) => path.lineTo(x, loose.y[i]));
+        else for (let x = -10; x < stage.width + 10; x += 6) path.lineTo(x, line.ropeAt(x).y);
         c.save();
         c.translate(0.1 * WALL, 0.36 * WALL);
         [[8, 0.1], [4, 0.13], [1, 0.16]].forEach(([wider, dark]) => {
@@ -116,19 +147,26 @@ export const createPlainPaint = (canvas) => {
         },
         setPicture: (id, picture) => pictures.set(id, picture),
         hasPicture: (id) => pictures.has(id),
-        forget: (id) => pictures.delete(id),
+        setTape: (id, picture, where) => tapes.set(id, { canvas: picture, ...where }),
+        forget(id) {
+            pictures.delete(id);
+            tapes.delete(id);
+        },
         draw(lines, { light }) {
             c.setTransform(1, 0, 0, 1, 0, 0);
             c.clearRect(0, 0, canvas.width, canvas.height);
             const drawAll = (line, sheets, rope) => {
                 sheets.forEach(drawShadow);
-                if (rope) drawRope(line);
+                if (rope) {
+                    drawRope(line);
+                    drawEmptyPins(line);
+                }
                 sheets.forEach((sheet) => drawSheet(sheet, line.pinSize, light));
             };
             lines.forEach((line) => drawAll(line, line.sheets.filter((sheet) => !sheet.falling && !sheet.front), true));
+            lines.forEach((line) => line.sheets.forEach((sheet) => sheet.front || sheet.falling || cut(sheet)));
             lines.forEach((line) => drawAll(line, line.sheets.filter((sheet) => sheet.falling), false));
             const front = inFront(lines);
-            if (front.length) lines.forEach((line) => line.sheets.forEach((sheet) => sheet.front || cut(sheet)));
             front.forEach(([sheet, big]) => {
                 drawShadow(sheet);
                 drawSheet(sheet, big, light);
@@ -136,6 +174,9 @@ export const createPlainPaint = (canvas) => {
             });
         },
         isLost: () => false,
-        destroy: () => pictures.clear(),
+        destroy() {
+            pictures.clear();
+            tapes.clear();
+        },
     };
 };

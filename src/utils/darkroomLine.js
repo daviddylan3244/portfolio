@@ -1,6 +1,8 @@
 // How the line in the darkroom moves: a rope that is drawn in in one go, and the sheets
 // of paper clipped to it. Lengths are CSS pixels (y down, z towards the viewer), times
 // are seconds. It knows nothing about the page or the drawing.
+import { moveFall, startFall } from './paperFall';
+import { createLoose } from './ropeFall';
 
 const NODES = 97;
 // For a sheet of 280 px, which stands for a print of 8 x 10 inches. Smaller sheets
@@ -140,6 +142,7 @@ export const bendAt = (sheet, u, v) => {
 
 // How a sheet is turned, as the three columns of a matrix.
 export const turnOf = (sheet) => {
+    if (sheet.pose) return sheet.pose;
     const roll = sheet.roll + sheet.askew;
     const [cr, sr] = [Math.cos(roll), Math.sin(roll)];
     const [cy, sy] = [Math.cos(sheet.yaw), Math.sin(sheet.yaw)];
@@ -172,6 +175,7 @@ export const createLine = ({ from, to, y, endY, unit, sag, load, eye }) => {
     const solved = new Float64Array(NODES);
 
     const sheets = [];
+    const pins = [];
     let time = 0;
     // how it comes in: from how far, on which side (-1 left, 1 right), since when
     let coming = null;
@@ -442,39 +446,50 @@ export const createLine = ({ from, to, y, endY, unit, sag, load, eye }) => {
         }
     };
 
-    // A sheet that was taken off. It drops, catches the air and seesaws down, like any
-    // sheet of paper: slow while it lies on the air, fast while it slides off sideways.
+    // A sheet that was taken off. How the air carries it is in paperFall.js; here the paper
+    // bends in it.
+    const follow = (sheet, key, goal, pace, dt) => {
+        sheet[`${key}V`] += (pace * pace * (goal - sheet[key]) - 0.9 * pace * sheet[`${key}V`]) * dt;
+        sheet[key] += sheet[`${key}V`] * dt;
+    };
+    const letFall = (sheet) => {
+        const f = sheet.falling;
+        pins.push({ x: sheet.x - rope.u, lean: sheet.askew + sheet.roll * 0.15 + sheet.pinLean, leanV: -1.6 * f.way, rest: sheet.pinLean, flip: sheet.pinFlip });
+        f.paper = startFall(sheet, { style: f.style, pose: turnOf(sheet), way: f.way, unit });
+        sheet.pose = f.paper.R;
+        sheet.z = 0;
+    };
     const moveFalling = (sheet, dt) => {
         const f = sheet.falling;
+        const { paper } = f;
         f.lasts += dt;
-        const caught = clamp(f.lasts / 0.42, 0, 1);
-        f.phase += dt * 5.4;
-        const slide = Math.sin(f.phase);
-        const fast = (640 + 420 * Math.abs(slide) + 260 * (1 - caught)) * unit;
-        f.vy += Math.min(gravity * 0.75, (fast - f.vy) * 9) * dt;
-        f.vx += (caught * 330 * unit * f.turn * slide - f.vx) * Math.min(1, dt * 7);
-        sheet.x += f.vx * dt;
-        sheet.y += f.vy * dt;
-        const follow = (key, goal, pace) => {
-            sheet[`${key}V`] += (pace * pace * (goal - sheet[key]) - 1.2 * pace * sheet[`${key}V`]) * dt;
-            sheet[key] += sheet[`${key}V`] * dt;
-        };
-        follow('roll', -0.5 * f.turn * caught * Math.cos(f.phase - 0.5), 8);
-        follow('pitch', 0.62 * caught * Math.sin(f.phase * 0.83 + 0.9), 9);
-        follow('yaw', sheet.yawRest + 0.55 * f.turn * caught * Math.sin(f.phase * 0.61), 7);
-        follow('lag', -20 * unit * caught * Math.cos(f.phase + 0.4), 14);
-        follow('curl', sheet.curlRest * (1 + 1.3 * caught * slide), 14);
-        sheet.wave += (4 * unit * caught - sheet.wave) * Math.min(1, dt / 0.1);
-        sheet.wavePhase += 13 * dt;
+        moveFall(paper, dt);
+        sheet.pose = paper.R;
+        const middle = [-sheet.clip, sheet.hold + sheet.height / 2];
+        [sheet.x, sheet.y, sheet.z] = [0, 1, 2].map((i) => paper.p[i] - paper.R[i] * middle[0] - paper.R[3 + i] * middle[1]);
+        [f.x, f.y] = paper.p;
+        const on = clamp(paper.time / 0.4, 0, 1);
+        follow(sheet, 'curl', sheet.curlRest * (1 - 0.5 * on) + 15 * unit * on * paper.load, 19, dt);
+        follow(sheet, 'lag', sheet.lagRest + 13 * unit * on * paper.load * Math.sin(2.3 * paper.time + paper.sway), 13, dt);
+        follow(sheet, 'twist', sheet.twistRest + 11 * unit * on * Math.sin(3.1 * paper.time + 2 * paper.sway), 11, dt);
+        sheet.wave += (2.4 * unit * on * Math.min(1.4, Math.abs(paper.load)) - sheet.wave) * Math.min(1, dt / 0.12);
+        sheet.wavePhase += 9 * dt;
+    };
+    // An empty clothespin on the rope, which nods a little after the paper is gone.
+    const movePin = (pin, dt) => {
+        pin.leanV += (-190 * (pin.lean - pin.rest) - 5 * pin.leanV) * dt;
+        pin.lean += pin.leanV * dt;
     };
 
     const line = {
         sheets,
+        pins,
         rope,
         from,
         to,
         unit,
         ropeAt,
+        loose: null,
         // How far the rope has moved along.
         wayAt: () => rope.u,
 
@@ -485,11 +500,18 @@ export const createLine = ({ from, to, y, endY, unit, sag, load, eye }) => {
             moveDents(dt);
             sheets.forEach((sheet) => (sheet.falling ? moveFalling(sheet, dt) : moveSheet(sheet, dt)));
             keepApart(dt);
+            pins.forEach((pin) => movePin(pin, dt));
+            line.loose?.move(dt);
+        },
+
+        // The rope itself is let go of (ropeFall.js), with its empty clothespins on it.
+        letGoOfRope() {
+            line.loose = createLoose({ ropeAt, from, to, along: rope.u, unit, pins });
         },
 
         // Brings everything in from so far away, on the left (-1) or on the right (1).
         haulIn(far, wait, side) {
-            coming = { far, side, at: time + wait, lasts: clamp(1.35 + (0.44 * far) / (390 * unit), 2, 3.5) };
+            coming = { far, side, at: time + wait, lasts: clamp(0.95 + (0.31 * far) / (390 * unit), 1.4, side > 0 ? 3.6 : 2.5) };
             Object.assign(rope, { u: side * far, v: 0, a: 0 });
             sheets.forEach((sheet) => {
                 settle(sheet);
@@ -574,9 +596,11 @@ export const createLine = ({ from, to, y, endY, unit, sag, load, eye }) => {
             });
         },
 
-        drop(sheet) {
-            sheet.falling = { vx: sheet.vx, vy: 0, turn: sheet.turn, lasts: 0, phase: 0.6 };
+        // style: how it falls (paperFall.js). way: to which side first, -1 or 1.
+        drop(sheet, style, way) {
+            sheet.falling = { style, way, lasts: 0, x: sheet.x, y: sheet.y };
             Object.assign(sheet, { load: 0, held: null, loose: 0 });
+            letFall(sheet);
         },
 
         // The fastest thing on the line, in px a second.

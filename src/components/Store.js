@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import DarkroomTimer from './DarkroomTimer';
 import { clearCart, removeFromCart, useCart } from '../utils/cart';
@@ -11,19 +11,14 @@ import '../styles/Store.css';
 
 const dollars = (amount) => (Number.isInteger(amount) ? `$${amount}` : `$${amount.toFixed(2)}`);
 
+// How long it takes from the pull at the plug until the white light comes on. The second one
+// is for a timer that is further down the page: then only the light in the room flickers
+// (Store.css, off-… and room-dips).
+const OFF_LASTS = 1.75;
+const OFF_LASTS_FAR = 0.91;
+
 // With nothing in the cart one strip of paper comes in, from the other side, and says so.
 const EMPTY = [{ id: 'empty', note: true }];
-
-// True a little longer than what it is given: until it has faded (Store.css, is-gone).
-const FADE_MS = 400;
-const useStays = (here) => {
-  const [stays, setStays] = useState(here);
-  useEffect(() => {
-    const timer = setTimeout(() => setStays(here), here ? 0 : FADE_MS);
-    return () => clearTimeout(timer);
-  }, [here]);
-  return here || stays;
-};
 
 // The strip of tape on the lower edge of a print. A photo's file is on the site, the
 // link to any other one comes with the right code.
@@ -61,8 +56,15 @@ function Store() {
   const ids = useCart();
   const goods = useMemo(() => ids.map(itemFor).filter(Boolean), [ids]);
   const some = goods.length > 0;
-  const timerStays = useStays(some);
+  // The timer stays on the wall. With nothing in the cart it is turned off, once
+  // everything has fallen. 'before': it was when somebody came, 'seen' and 'far': its plug
+  // was pulled, and whether that could be seen.
+  const [off, setOff] = useState(some ? '' : 'before');
+  if (some && off) setOff('');
   const [lit, setLit] = useState(false);
+  // The white light is on, but only because everything was cleared.
+  const [bright, setBright] = useState(false);
+  if (some && bright) setBright(false);
   const [links, setLinks] = useState({});
   const stageRef = useRef(null);
   const roomRef = useRef(null);
@@ -70,6 +72,9 @@ function Store() {
   useLayoutEffect(() => {
     const room = createDarkroom(stageRef.current, {
       still: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+      offLasts: (seen) => (seen ? OFF_LASTS : OFF_LASTS_FAR),
+      onOff: (seen) => setOff(seen ? 'seen' : 'far'),
+      onLight: () => setBright(true),
     });
     roomRef.current = room;
     room.start();
@@ -110,7 +115,7 @@ function Store() {
   };
 
   return (
-    <div className={`page-transition store-page${lit ? ' is-lit' : ''}`} ref={stageRef}>
+    <div className={`page-transition store-page${lit || bright ? ' is-lit' : ''}`} ref={stageRef}>
       <div className="darkroom-wall" />
       <ul className="darkroom-goods" aria-label="Your cart">
         {/* in the order they hang: the first one added comes first */}
@@ -153,9 +158,10 @@ function Store() {
         </button>
       </div>
 
-      {timerStays ? <DarkroomTimer lit={lit} gone={!some} onTry={onTry} /> : null}
+      <DarkroomTimer off={off} some={some} lit={lit} onTry={onTry} />
       <div className="darkroom-night" />
       <div className="darkroom-safe" />
+      <div className={`darkroom-dip${off && off !== 'before' ? ` is-dipping is-${off}` : ''}`} />
     </div>
   );
 }
