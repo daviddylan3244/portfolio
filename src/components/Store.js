@@ -1,7 +1,11 @@
-import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import ContactSheet from './ContactSheet';
 import DarkroomTimer from './DarkroomTimer';
+import PrintX from './PrintX';
+import ReceiptPrinter from './ReceiptPrinter';
 import { clearCart, removeFromCart, useCart } from '../utils/cart';
+import { contactSheet } from '../utils/contactSheet';
 import { createDarkroom } from '../utils/darkroomScene';
 import { itemFor } from '../utils/storeItems';
 import { getFile, tryCode } from '../utils/unlock';
@@ -20,39 +24,13 @@ const OFF_LASTS_FAR = 0.91;
 // With nothing in the cart one strip of paper comes in, from the other side, and says so.
 const EMPTY = [{ id: 'empty', note: true }];
 
-// With the light on: the file of a print, or why the code has none. A photo's file is on
-// the site. The link to any other one is made when somebody clicks (api/download.mjs), or
-// it came with the code already.
-const WAIT = 'One moment';
-const WHY_NOT = { 401: 'Reload the page', 403: 'Code has ended' };
+const UPRIGHT = '(orientation: portrait)';
+// A list, because with one thing in the cart there is none.
+const sheetsFor = (goods, upright) => (goods.length > 1 ? [contactSheet([...goods].reverse(), upright)] : []);
 
-function Download({ item, found, onGet }) {
-  const { links, closed, taken, left } = found;
-  const [says, setSays] = useState('Download');
-  const none = (closed.includes(item.id) && 'Not in this code')
-    || (left === 0 && !taken.includes(item.id) && 'No files left');
-  if (none) return <div className="tape-get is-closed">{none}</div>;
-
-  const file = item.download || (links[item.id] && { href: links[item.id], name: '' });
-  if (file) {
-    return (
-      <a className="tape-get" href={file.href} download={file.name} onClick={() => onGet(item.id)}>
-        Download
-      </a>
-    );
-  }
-  const onClick = async () => {
-    if (says === WAIT) return;
-    setSays(WAIT);
-    const { status, href } = await onGet(item.id);
-    if (href) window.location.assign(href);
-    setSays(href ? 'Download' : WHY_NOT[status] || 'Try again');
-  };
-  return <button type="button" className="tape-get" onClick={onClick}>{says}</button>;
-}
-
-// The strip of tape on the lower edge of a print.
-function Tape({ item, found, onGet, onRemove }) {
+// The strip of tape on the lower edge of a print. Only an app says what it is for. On a phone
+// there is no room for it, only an × at the corner.
+function Tape({ item, onRemove }) {
   const price = dollars(item.price);
   return (
     <li className="tape" data-good={item.id}>
@@ -62,14 +40,12 @@ function Tape({ item, found, onGet, onRemove }) {
           {item.title}{'\u00a0'}
           {item.crossedOut ? <s>{price}</s> : <em>{price}</em>}
         </b>
-        <span>
-          <small>{item.kind}</small>
-          {found ? null : (
-            <button type="button" aria-label={`Remove ${item.title}`} onClick={() => onRemove(item.id)}>×</button>
-          )}
-        </span>
-        {found ? <Download item={item} found={found} onGet={onGet} /> : null}
+        {item.download ? null : <span><small>{item.kind}</small></span>}
       </div>
+      <button type="button" className="tape-x" aria-label={`Remove ${item.title}`} onClick={() => onRemove(item.id)}>
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1 9 9M9 1 1 9" /></svg>
+      </button>
+      <PrintX title={item.title} onRemove={() => onRemove(item.id)} />
     </li>
   );
 }
@@ -92,6 +68,18 @@ function Store() {
   // The white light is on, but only because everything was cleared.
   const [bright, setBright] = useState(false);
   if (some && bright) setBright(false);
+  const [upright, setUpright] = useState(() => window.matchMedia(UPRIGHT).matches);
+  useEffect(() => {
+    const query = window.matchMedia(UPRIGHT);
+    const look = () => setUpright(query.matches);
+    query.addEventListener('change', look);
+    return () => query.removeEventListener('change', look);
+  }, []);
+  const sheets = useMemo(() => sheetsFor(goods, upright), [goods, upright]);
+  // the contact sheet that was enlarged, and from where
+  const [open, setOpen] = useState(null);
+  const opened = open && sheets.find(({ id }) => id === open.id);
+  const onClose = useCallback(() => setOpen(null), []);
   const stageRef = useRef(null);
   const roomRef = useRef(null);
 
@@ -101,6 +89,7 @@ function Store() {
       offLasts: (seen) => (seen ? OFF_LASTS : OFF_LASTS_FAR),
       onOff: (seen) => setOff(seen ? 'seen' : 'far'),
       onLight: () => setBright(true),
+      onOpen: (id, from) => setOpen({ id, from }),
     });
     roomRef.current = room;
     room.start();
@@ -111,20 +100,24 @@ function Store() {
   }, []);
 
   useLayoutEffect(() => {
-    roomRef.current.setGoods(some ? goods.map(({ id, picture }) => ({
+    const prints = goods.map(({ id, picture }) => ({
       id,
       src: picture.src,
       aspect: picture.width / picture.height,
-    })) : EMPTY);
-  }, [goods, some]);
+    }));
+    // The newest is the first one here, and hangs last. The contact sheet is before all of them.
+    roomRef.current.setGoods(some ? [...prints, ...sheets] : EMPTY);
+  }, [goods, some, sheets]);
 
   const onRemove = (id) => {
     roomRef.current.take(id);
+    // With only one thing left there is no contact sheet.
+    if (goods.length === 2) sheets.forEach((sheet) => roomRef.current.take(sheet.id));
     removeFromCart(id);
   };
 
   const onClear = () => {
-    goods.forEach(({ id }) => roomRef.current.take(id));
+    [...goods, ...sheets].forEach(({ id }) => roomRef.current.take(id));
     clearCart();
   };
 
@@ -152,13 +145,36 @@ function Store() {
     return answer;
   };
 
+  // For the receipt. null: the code doesn't open it, or has no files left.
+  const fileOf = async (item) => {
+    const { links, closed, pass } = found;
+    if (closed.includes(item.id)) return null;
+    const file = item.download || (links[item.id] && { href: links[item.id], name: '' });
+    if (!pass) return file || null;
+    const { status, href } = await onGet(item.id);
+    // No answer at all, or a server in trouble, is not a no.
+    if (status !== 200 && status !== 403) throw new Error(`${status} for ${item.id}`);
+    if (status !== 200) return null;
+    return file || (href ? { href, name: '' } : null);
+  };
+
+  const labels = sheets.map(({ id, title }) => (
+    <li key={id} className="tape is-sheet" data-good={id}>
+      <div className="tape-words">
+        <b>{title}</b>
+      </div>
+      <button type="button" className="tape-open" aria-label={`Enlarge ${title}`} onClick={() => roomRef.current.open(id)} />
+    </li>
+  ));
+
   return (
-    <div className={`page-transition store-page${lit || bright ? ' is-lit' : ''}`} ref={stageRef}>
+    <div className={`page-transition store-page${lit || bright ? ' is-lit' : ''}${lit && some ? ' is-open' : ''}`} ref={stageRef}>
       <div className="darkroom-wall" />
       <ul className="darkroom-goods" aria-label="Your cart">
         {/* in the order they hang: the first one added comes first */}
+        {labels}
         {[...goods].reverse().map((item) => (
-          <Tape key={item.id} item={item} found={found} onGet={onGet} onRemove={onRemove} />
+          <Tape key={item.id} item={item} onRemove={onRemove} />
         ))}
         {some ? null : (
           <li className="tape-note" data-good="empty">
@@ -196,7 +212,13 @@ function Store() {
         </button>
       </div>
 
+      {/* More than fits: the lines are pulled along (darkroomScene.js). */}
+      <button type="button" className={`line-arrow is-back${some ? '' : ' is-gone'}`} aria-label="Previous prints" onClick={() => roomRef.current.turn(-1)}>‹</button>
+      <button type="button" className={`line-arrow${some ? '' : ' is-gone'}`} aria-label="Next prints" onClick={() => roomRef.current.turn(1)}>›</button>
+
       <DarkroomTimer off={off} some={some} lit={lit} onTry={onTry} />
+      <ReceiptPrinter goods={goods} lit={lit} fileOf={fileOf} />
+      {opened ? <ContactSheet key={open.id} sheet={opened} from={open.from} onClose={onClose} /> : null}
       <div className="darkroom-night" />
       <div className="darkroom-safe" />
       <div className={`darkroom-dip${off && off !== 'before' ? ` is-dipping is-${off}` : ''}`} />

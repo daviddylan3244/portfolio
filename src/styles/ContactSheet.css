@@ -1,0 +1,256 @@
+/* The contact sheet, large: in front of the room, but still under its light. */
+.contact-view {
+    --air: 18px;
+    position: fixed;
+    inset: 0;
+    z-index: 3;
+    display: grid;
+    place-items: center;
+    background: rgba(10, 6, 4, 0.93);
+    outline: 0;
+    animation: contact-in 0.25s;
+    touch-action: pinch-zoom;
+    /* only to be read (ContactSheet.js): what a phone keeps for itself at its edges */
+    scroll-padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
+}
+
+@keyframes contact-in {
+    from { background-color: rgba(10, 6, 4, 0); }
+}
+
+.contact-paper {
+    position: relative;
+}
+
+.contact-page {
+    position: absolute;
+    top: 0;
+    left: 0;
+    background: #faf6ee;
+}
+
+.contact-paper:not(.is-pile) .contact-page {
+    box-shadow: 0 14px 50px 10px rgba(0, 0, 0, 0.6);
+}
+
+/* several pages, which are moved by contactPile.js */
+.contact-page.is-card {
+    box-shadow: 0 8px 30px 3px rgba(0, 0, 0, 0.5), 0 1px 4px rgba(20, 10, 4, 0.5);
+    will-change: transform;
+}
+
+.contact-page.is-card[aria-hidden='true'] {
+    pointer-events: none;
+}
+
+[data-at='all'] .contact-page {
+    cursor: grab;
+}
+
+[data-held],
+[data-held] button {
+    cursor: grabbing !important;
+}
+
+/* it gets dark behind a picture that is enlarged */
+.contact-veil {
+    position: absolute;
+    inset: 0;
+    background: rgba(10, 6, 4, 0.66);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.3s;
+}
+
+.contact-veil.is-on {
+    opacity: 1;
+}
+
+/* ---- which page: beside the sheet, on an upright phone above it ---- */
+
+.contact-turn {
+    position: absolute;
+    top: 50%;
+    left: calc(4px + env(safe-area-inset-left, 0px));
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    transform: translateY(-50%);
+    animation: contact-turn-in 0.35s;
+}
+
+@keyframes contact-turn-in {
+    from { opacity: 0; }
+}
+
+.contact-turn button {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: #fff;
+    font: 20px/46px 'Special Elite', monospace;
+    text-align: center;
+    opacity: 0.5;
+    cursor: pointer;
+    transition: opacity 0.2s;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.contact-turn button[aria-current='true'] {
+    opacity: 1;
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 6px;
+}
+
+.contact-turn .contact-all {
+    opacity: 1;
+}
+
+.contact-all svg {
+    display: block;
+    width: 24px;
+    margin: auto;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+
+@media (hover: hover) {
+    .contact-turn button:hover {
+        opacity: 1;
+    }
+}
+
+.contact-turn button:focus-visible,
+.contact-close:focus-visible {
+    outline: 2px solid #c22314;
+    outline-offset: -2px;
+}
+
+.contact-paper button {
+    position: absolute;
+    padding: 0;
+    border: 0;
+    background: none;
+    outline: 0;
+    cursor: zoom-in;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.contact-paper img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.contact-paper .contact-pick {
+    inset: 0;
+    cursor: inherit;
+    touch-action: none;
+}
+
+/* one at a time: under the mouse, or else the one the keyboard is at */
+.contact-paper:not(:hover) button:focus-visible {
+    outline: 2px solid #c22314;
+    outline-offset: -1px;
+    z-index: 1;
+}
+
+@media (hover: hover) {
+    .contact-paper button:not(.contact-pick):hover {
+        outline: 2px solid #c22314;
+        outline-offset: -1px;
+        z-index: 1;
+    }
+}
+
+.contact-one {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    cursor: zoom-out;
+}
+
+.contact-one figure {
+    --most: calc(100vh - 92px);
+    margin: 0;
+    padding: 12px 12px 0;
+    background: #faf6ee;
+    box-shadow: 0 14px 50px 10px rgba(0, 0, 0, 0.6);
+}
+
+@supports (height: 100dvh) {
+    .contact-one figure { --most: calc(100dvh - 92px); }
+}
+
+.contact-one img {
+    display: block;
+    width: min(100vw - 56px, var(--most) * var(--shape), 1100px);
+    aspect-ratio: var(--shape);
+}
+
+.contact-one figcaption {
+    padding: 11px 0 8px;
+    color: #2a231d;
+    font: 15px/1.2 'Special Elite', monospace;
+    text-align: center;
+}
+
+.contact-close {
+    position: absolute;
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    right: calc(10px + env(safe-area-inset-right, 0px));
+    width: 44px;
+    height: 44px;
+    padding: 14px;
+    border: 0;
+    border-radius: 50%;
+    background: rgba(12, 8, 6, 0.75);
+    cursor: pointer;
+}
+
+.contact-close svg {
+    display: block;
+    fill: none;
+    stroke: #fff;
+    stroke-width: 1.4;
+    stroke-linecap: round;
+}
+
+/* its label on the line: a button, and on a phone it is always there */
+.tape-open {
+    position: absolute;
+    inset: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: zoom-in;
+}
+
+.page-transition.store-page:not([data-phone]) .tape.is-sheet {
+    padding-inline: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .contact-view { animation: none; }
+}
+
+/* upright: the × is above the sheet */
+@media (orientation: portrait) {
+    .contact-view { padding-top: 46px; }
+    .contact-one { top: 0; }
+
+    .contact-turn {
+        top: calc(10px + env(safe-area-inset-top, 0px));
+        left: 50%;
+        flex-direction: row;
+        transform: translateX(-50%);
+    }
+}

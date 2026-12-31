@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import HandwrittenTape from './HandwrittenTape';
+import Keypad, { placeOf, useSet } from './Keypad';
 import { yankCable } from '../utils/cableYank';
 
 // The code has six digits. Which ones, only the server knows (api/unlock.mjs).
@@ -60,7 +61,25 @@ const NOT_FOR_MANAGERS = {
 
 // The darkroom's timer: the access code goes in, the button turns on the light.
 // off: there is nothing in the cart, so it is unplugged ('before': since the page was opened).
+// A phone would put its own keyboard over half of the page: there the timer has keys of its own.
+// (The same sizes as in darkroomScene.js.)
+const PHONE = '(max-width: 639px) and (orientation: portrait), (max-height: 499px) and (orientation: landscape)';
+const usePhone = () => {
+  const [phone, setPhone] = useState(() => window.matchMedia(PHONE).matches);
+  useEffect(() => {
+    const query = window.matchMedia(PHONE);
+    const look = () => setPhone(query.matches);
+    query.addEventListener('change', look);
+    return () => query.removeEventListener('change', look);
+  }, []);
+  return phone;
+};
+
 function DarkroomTimer({ off, some, lit, onTry }) {
+  const phone = usePhone();
+  const set = useSet();
+  // Upright the timer and its keys are one piece, sideways they stand beside each other.
+  const one = phone && !set.apart;
   const [digits, setDigits] = useState('');
   const [asking, setAsking] = useState(false);
   const [wrong, setWrong] = useState(false);
@@ -135,7 +154,7 @@ function DarkroomTimer({ off, some, lit, onTry }) {
         // far that the timer would be cut off.
         formRef.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
       }
-      if (!touched) change(digits + event.key);
+      if (!touched || phone) change(digits + event.key);
     } else if (here && event.key === 'Backspace') {
       event.preventDefault();
       change(wrong ? digits : digits.slice(0, -1));
@@ -152,6 +171,14 @@ function DarkroomTimer({ off, some, lit, onTry }) {
   }, []);
 
   const stand = `timer-stand${off ? ' is-off' : ''}${pulled ? ' goes-off' : ''}${lit ? ' is-on' : ''}${asking ? ' is-asking' : ''}`;
+  const keys = phone ? (
+    <Keypad
+      set={set}
+      onDigit={(key) => change(digits + key)}
+      onBack={() => change(wrong ? digits : digits.slice(0, -1))}
+      still={lit || asking || !some}
+    />
+  ) : null;
   const field = {
     ref: fieldRef,
     className: 'timer-field',
@@ -168,14 +195,20 @@ function DarkroomTimer({ off, some, lit, onTry }) {
         <i className="timer-top" />
         <form
           ref={formRef}
-          className="timer"
+          className={`timer${one ? ' is-set' : ''}`}
+          style={one ? { '--w': set.w, '--h': set.h, '--picture': set.picture } : undefined}
           onSubmit={onSubmit}
           noValidate
         >
-          <HandwrittenTape text={sign.text} times={sign.times} />
+          {one ? keys : null}
+          <div className="timer-sign" style={one ? placeOf(set.tape) : undefined}>
+            <HandwrittenTape text={sign.text} times={sign.times} />
+          </div>
           <div
+            style={one ? placeOf(set.display) : undefined}
             className={`timer-display${wrong ? ' is-wrong' : ''}${typing ? ' is-typing' : ''}`}
             onPointerDown={(event) => setTouched(event.pointerType === 'touch')}
+            data-pad={phone || undefined}
           >
             {Array.from({ length: LENGTH }, (_, i) => (
               <Digit
@@ -184,7 +217,7 @@ function DarkroomTimer({ off, some, lit, onTry }) {
                 next={typing && !lit && i === digits.length}
               />
             ))}
-            {touched ? (
+            {touched && !phone ? (
               <input
                 {...field}
                 {...NOT_FOR_MANAGERS}
@@ -216,6 +249,7 @@ function DarkroomTimer({ off, some, lit, onTry }) {
           </div>
           <button
             type="submit"
+            style={one ? placeOf(set.button) : undefined}
             className={`timer-button${full ? ' is-ready' : ''}`}
             aria-label="Turn on the light"
             aria-pressed={lit}
@@ -228,6 +262,7 @@ function DarkroomTimer({ off, some, lit, onTry }) {
             {again ? again[1] : ''}
           </span>
         </form>
+        {phone && !one ? keys : null}
       </div>
     </>
   );

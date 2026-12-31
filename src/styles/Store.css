@@ -305,61 +305,6 @@
     font-style: normal;
 }
 
-.tape button,
-.tape-get {
-    position: relative;
-    padding: 0;
-    border: 0;
-    background: none;
-    color: inherit;
-    font: inherit;
-    cursor: pointer;
-}
-
-.tape span button {
-    margin-left: 0.9em;
-}
-
-/* Easier to hit than the sign or the word alone. */
-.tape span button::after,
-.tape-get::after {
-    content: '';
-    position: absolute;
-    inset: -0.75em -1em;
-}
-
-.tape .tape-get {
-    display: block;
-    width: 100%;
-    font: 13.5px/1.5 var(--copy);
-    text-decoration: underline;
-    text-decoration-thickness: 1px;
-    text-underline-offset: 0.18em;
-}
-
-.tape .tape-get::after {
-    inset: -0.2em 0 -0.7em;
-}
-
-/* The code doesn't give this one. */
-.tape .is-closed {
-    color: rgba(43, 34, 25, 0.72);
-    text-decoration: none;
-    pointer-events: none;
-}
-
-.tape span button:hover,
-.tape-get:hover {
-    color: #000;
-    font-weight: 700;
-}
-
-.tape button:focus-visible,
-.tape-get:focus-visible {
-    outline: 2px solid var(--ink);
-    outline-offset: 2px;
-}
-
 /* little room beside each other */
 [data-tight] .tape {
     padding: 8px 10px 6px;
@@ -369,8 +314,7 @@
     font-size: 14px;
 }
 
-[data-tight] .tape span,
-[data-tight] .tape .tape-get {
+[data-tight] .tape span {
     font-size: 13px;
 }
 
@@ -378,11 +322,6 @@
     white-space: normal;
 }
 
-/* More than one line: with the light on, Download takes the place of what it is, so
-   nothing gets taller. */
-[data-full].is-lit .tape span {
-    display: none;
-}
 
 /* Nothing in the cart. The strip of paper under it is as big as this. */
 /* room above the words for the clothespin */
@@ -859,10 +798,6 @@
 
 /* Two lines of prints on a computer leave less room, so the timer is smaller. */
 @media (min-width: 641px) and (min-height: 501px), (min-width: 1025px) {
-    [data-tight] .tape span button::after {
-        inset: -0.75em -0.7em;
-    }
-
     [data-full] {
         --foot: 44px;
         --timer-wide: 506px;
@@ -913,9 +848,7 @@
     }
 
     .tape span,
-    .tape .tape-get,
-    [data-tight] .tape span,
-    [data-tight] .tape .tape-get {
+    [data-tight] .tape span {
         font-size: 12px;
     }
 
@@ -1018,42 +951,9 @@
         font-size: 1.05rem;
     }
 
-    .tape small,
-    [data-tight] .tape small,
-    .is-lit .tape span {
-        display: none;
-    }
-
     .tape span,
-    .tape .tape-get,
-    [data-tight] .tape span,
-    [data-tight] .tape .tape-get {
+    [data-tight] .tape span {
         font-size: 12px;
-    }
-
-    /* With enough room beside each other, all the words are in one line. */
-    .tape-words {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-    }
-
-    .is-lit[data-tight] .tape-words {
-        display: block;
-    }
-
-    .store-page:not([data-tight]) .tape b {
-        margin: 0;
-        white-space: nowrap;
-    }
-
-    .store-page:not([data-tight]) .tape-get {
-        width: auto;
-        margin: 0 0 0 0.9em;
-    }
-
-    .store-page:not([data-tight]) .tape-get::after {
-        inset: -0.6em -0.9em;
     }
 
     .store-page {
@@ -1115,5 +1015,179 @@
     .is-gone,
     .timer-cable {
         transition: none;
+    }
+}
+
+/* The × at the end of a label, for the one under the mouse or that was tapped. */
+.tape-x {
+    position: absolute;
+    top: 0;
+    right: 2px;
+    bottom: 0;
+    display: grid;
+    place-items: center;
+    width: 34px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    opacity: 0;
+    cursor: pointer;
+    transition: opacity 0.14s;
+}
+
+.tape-x svg {
+    width: 10px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.3;
+    stroke-linecap: round;
+    transition: transform 0.16s;
+}
+
+.tape-x:hover svg {
+    transform: scale(1.35);
+}
+
+[data-near] .tape-x,
+.tape:focus-within .tape-x {
+    opacity: 1;
+}
+
+.tape-x:focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: -5px;
+}
+
+.store-page:not([data-phone]) .tape {
+    padding-inline: 30px;
+}
+
+.store-page:not([data-phone])[data-tight] .tape {
+    padding-inline: 22px;
+}
+
+.store-page:not([data-phone])[data-tight] .tape-x {
+    width: 24px;
+}
+
+/* A phone: only the prints, each with a small × at its upper right corner (PrintX.css). The
+   name is for a screen reader. */
+.print-x {
+    display: none;
+}
+
+.page-transition.store-page[data-phone] .tape {
+    z-index: 1;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    background: none;
+    clip-path: none;
+    transition: opacity 0.18s;
+}
+
+[data-phone] .tape-words {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+
+[data-phone] .tape-x {
+    display: none;
+}
+
+[data-phone] .print-x {
+    display: block;
+}
+
+/* The contact sheet is opened by a tap on it. */
+[data-phone] .tape.is-sheet {
+    pointer-events: none;
+}
+
+/* What falls passes over them, so they are gone for that moment. */
+[data-phone][data-falling] .tape {
+    opacity: 0;
+}
+
+/* The arrows, as in the folders. --arrows: the middle of the lines (darkroomScene.js). */
+.line-arrow {
+    position: absolute;
+    top: calc(var(--arrows, 40%) - 32px);
+    right: env(safe-area-inset-right, 0px);
+    z-index: 3;
+    display: none;
+    width: 44px;
+    height: 64px;
+    padding: 0 0 6px;
+    border: 0;
+    background: none;
+    color: #f2ece2;
+    font: 40px/1 var(--copy);
+    text-shadow: 0 1px 5px rgba(0, 0, 0, 0.7);
+    cursor: pointer;
+    transition: transform 0.18s;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+}
+
+.line-arrow.is-back {
+    right: auto;
+    left: env(safe-area-inset-left, 0px);
+}
+
+.store-page:not([data-phone]) .line-arrow {
+    width: 58px;
+    height: 84px;
+    font-size: 54px;
+}
+
+[data-paged] .line-arrow {
+    display: block;
+}
+
+/* The second line comes in on a phone: the arrows go to their new height with it. */
+[data-phone].is-open .line-arrow {
+    transition: top 1.1s cubic-bezier(0.45, 0, 0.55, 1);
+}
+
+@media (hover: hover) {
+    .line-arrow:hover {
+        transform: translateX(4px);
+    }
+
+    .line-arrow.is-back:hover {
+        transform: translateX(-4px);
+    }
+}
+
+.line-arrow:active {
+    transform: scale(0.86);
+}
+
+.line-arrow:focus-visible {
+    outline: 2px dashed rgba(242, 236, 226, 0.62);
+    outline-offset: -4px;
+}
+
+/* A finger moves the lines in any direction, as long as the page itself doesn't scroll. */
+[data-paged][data-phone]:not([data-grown]) {
+    touch-action: pinch-zoom;
+}
+
+/* Not much room beside the timer: with the light on it has done its work and goes down, and
+   the receipt comes up in its place (ReceiptPrinter.css). */
+.timer-stand {
+    transition: translate 0s;
+}
+
+@media (max-width: 1100px) {
+    .is-open .timer-stand {
+        translate: 0 16rem;
+        visibility: hidden;
+        transition: translate 0.6s 0.75s cubic-bezier(0.5, 0, 0.9, 0.5), visibility 0s 1.35s;
     }
 }

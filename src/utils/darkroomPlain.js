@@ -2,7 +2,7 @@
 // same things in the same places, drawn flat. The paper can't bend here, but it hangs,
 // swings and develops like the other one (darkroomPaint.js).
 import { shadeOf, turnOf } from './darkroomLine';
-import { drawPin, inFront, PIN, WALL } from './darkroomPaint';
+import { drawPin, inFront, PIN, WALL, behindOf } from './darkroomPaint';
 
 // One soft dark square, stretched to whatever throws the shadow. Its middle part is as
 // big as the thing itself.
@@ -50,7 +50,8 @@ export const createPlainPaint = (canvas) => {
         shadow(-sheet.width / 2 - sheet.clip, sheet.hold, sheet.width, sheet.height, 0.5);
     };
 
-    const drawSheet = (sheet, big, light) => {
+    const drawSheet = (sheet, big, light, pinned = true) => {
+        behindOf(sheet).forEach((other) => drawSheet(other, big, light, false));
         const turn = lie(sheet);
         const [left, top] = [-sheet.width / 2 - sheet.clip, sheet.hold];
         const back = turn[8] < 0;
@@ -79,7 +80,7 @@ export const createPlainPaint = (canvas) => {
                 c.fillRect(0, 0, tape.width, tape.height);
             }
         }
-        if (sheet.falling) return;
+        if (sheet.falling || !pinned) return;
         lie({ ...sheet, askew: sheet.askew + sheet.pinLean, yaw: sheet.yaw * 0.6 });
         shadow(-4 * big, 10 * big, 11 * big, 27 * big, 0.35);
         if (sheet.pinFlip) c.scale(-1, 1);

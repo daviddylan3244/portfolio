@@ -282,6 +282,18 @@ export const inFront = (lines) => lines
         .map((sheet) => [sheet, line.pinSize]))
     .sort(([a], [b]) => a.front - b.front);
 
+// The other sheets at the same clothespin, the last one first: each is turned a little
+// differently, and nothing is on them.
+const TURNED = [-0.06, 0.05, -0.115];
+export const behindOf = (sheet) => TURNED.slice(0, sheet.behind || 0).map((turn, i) => ({
+    ...sheet,
+    id: '',
+    behind: 0,
+    shown: 0,
+    askew: sheet.askew + turn,
+    ...(sheet.falling ? { x: sheet.x + 4 * (i + 1), y: sheet.y + 3 * (i + 1) } : null),
+})).reverse();
+
 // A wooden clothespin from the side, drawn big and used small: 13 x 52 px, the rope
 // goes through it 17 px below its upper end.
 export const PIN = { width: 18, height: 56, top: -19 };
@@ -590,13 +602,15 @@ export const createPaint = (canvas) => {
         // the right way up and lets go of the big one.
         setPicture(id, image) {
             const most = 800;
-            const less = Math.min(1, most / Math.max(image.naturalWidth, image.naturalHeight));
+            const [width, height] = [image.naturalWidth || image.width, image.naturalHeight || image.height];
+            const less = Math.min(1, most / Math.max(width, height));
             const copy = document.createElement('canvas');
-            copy.width = Math.round(image.naturalWidth * less);
-            copy.height = Math.round(image.naturalHeight * less);
+            copy.width = Math.round(width * less);
+            copy.height = Math.round(height * less);
             const c = copy.getContext('2d');
             c.imageSmoothingQuality = 'high';
             c.drawImage(image, 0, 0, copy.width, copy.height);
+            gl.deleteTexture(pictures.get(id) || null);
             pictures.set(id, load(copy));
             copy.width = 0;
         },
@@ -639,6 +653,16 @@ export const createPaint = (canvas) => {
                     drawNet();
                 });
             };
+            // On the sheet right behind it.
+            const drawShadowOn = (sheet) => {
+                const at = use(shadowProgram);
+                gl.bindVertexArray(net);
+                place(at, sheet, turnOf(sheet));
+                gl.uniform4f(at.uCast, 1.5, 2.5, 0, 0);
+                gl.uniform1f(at.uDark, 0.42);
+                gl.uniform1f(at.uSoft, 3.5);
+                drawNet();
+            };
             const drawPinAt = (x, y, turn, big, flip) => {
                 const at = use(pinProgram);
                 gl.bindTexture(gl.TEXTURE_2D, pinPicture);
@@ -675,7 +699,14 @@ export const createPaint = (canvas) => {
                 drawNet();
                 drawPinAt(x, y, turn, line.pinSize, pin.flip);
             });
-            const drawSheet = (sheet, big) => {
+            const drawSheet = (sheet, big, pinned = true) => {
+                const others = behindOf(sheet);
+                others.forEach((other, i) => {
+                    drawSheet(other, big, false);
+                    // What falls needs the depth only for itself. What hangs has a shadow on the one behind it.
+                    if (isFree(sheet)) gl.clear(gl.DEPTH_BUFFER_BIT);
+                    else drawShadowOn(others[i + 1] || sheet);
+                });
                 gl.bindVertexArray(net);
                 let at = use(sheetProgram);
                 place(at, sheet, turnOf(sheet));
@@ -686,7 +717,7 @@ export const createPaint = (canvas) => {
                 gl.uniform1f(at.uUnit, sheet.unit);
                 drawNet();
                 drawTape(sheet);
-                if (isFree(sheet)) return;
+                if (isFree(sheet) || !pinned) return;
 
                 // the clothespin, and its shadow on the paper
                 const turn = turnOf({ ...sheet, askew: sheet.askew + sheet.pinLean, yaw: sheet.yaw * 0.6 });
@@ -710,7 +741,7 @@ export const createPaint = (canvas) => {
             };
             lines.forEach((line) => {
                 const hanging = line.sheets.filter((sheet) => !isFree(sheet) && !sheet.front && isNear(sheet));
-                drawShadows(hanging);
+                drawShadows(hanging.flatMap((sheet) => (sheet.behind ? [behindOf(sheet)[0], sheet] : [sheet])));
                 if (line.loose) drawLoose(line.loose, line.thick, line.unit);
                 else drawRope(line, line.thick);
                 drawEmptyPins(line);

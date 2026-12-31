@@ -105,7 +105,7 @@ export const createSheet = ({ id, seed, width, height, unit, hold, side }) => {
         held: null, grip: 0, off: 0, offV: 0, loose: 0,
         // carried to another place by the scene: how that speeds it up, and that it
         // passes the others without touching them
-        carried: 0, free: false,
+        carried: 0, free: false, quiet: false,
     };
 };
 
@@ -180,6 +180,11 @@ export const createLine = ({ from, to, y, endY, unit, sag, load, eye }) => {
     // how it comes in: from how far, on which side (-1 left, 1 right), since when
     let coming = null;
     const rope = { u: 0, v: 0, a: 0 };
+    // Where it is pulled along to once it is there: from one place to the next, since when.
+    let slide = { from: 0, to: 0, at: 0, lasts: 0 };
+    const slid = () => (slide.lasts
+        ? slide.from + (slide.to - slide.from) * along((time - slide.at) / slide.lasts)
+        : slide.to);
 
     // How far it still has to come in.
     const toGo = () => {
@@ -191,7 +196,7 @@ export const createLine = ({ from, to, y, endY, unit, sag, load, eye }) => {
     const moveRopeAlong = (dt) => {
         const pace = 17;
         const most = 1.3 * gravity;
-        rope.a = clamp(pace * pace * (toGo() - rope.u) - 2 * 0.66 * pace * rope.v, -most, most);
+        rope.a = clamp(pace * pace * (toGo() + slid() - rope.u) - 2 * 0.66 * pace * rope.v, -most, most);
         rope.v += rope.a * dt;
         rope.u += rope.v * dt;
     };
@@ -325,7 +330,7 @@ export const createLine = ({ from, to, y, endY, unit, sag, load, eye }) => {
         if (sheet.wait > 0) sheet.wait -= dt;
         let slideA = 0;
         if (sheet.place !== sheet.goal && sheet.wait <= 0) {
-            slideA = clamp(30 * (sheet.goal - sheet.place) - 10 * sheet.placeV, -0.5 * gravity, 0.5 * gravity);
+            slideA = clamp(30 * clamp(sheet.goal - sheet.place, -150 * unit, 150 * unit) - 10 * sheet.placeV, -0.5 * gravity, 0.5 * gravity);
             sheet.placeV += slideA * dt;
             sheet.place += sheet.placeV * dt;
             if (Math.abs(sheet.goal - sheet.place) < 0.02 && Math.abs(sheet.placeV) < 0.5) {
@@ -408,6 +413,13 @@ export const createLine = ({ from, to, y, endY, unit, sag, load, eye }) => {
         // Behind it is the wall.
         if (loose && sheet.pitch < -0.1) sheet.pitchV -= (2500 * (sheet.pitch + 0.1) + 60 * sheet.pitchV) * dt;
         sheet.pitch += sheet.pitchV * dt;
+        // Somebody wants to press something on it: it soon hangs still.
+        if (sheet.quiet && !held) {
+            const less = Math.exp(-13 * dt);
+            ['rollV', 'yawV', 'pitchV'].forEach((key) => {
+                sheet[key] *= less;
+            });
+        }
 
         // The paper is stiff, but its free parts come a little later than the clip.
         const curlA = -620 * (sheet.curl - sheet.curlRest - 6 * unit * air * drift(2, 7.3, 11.9, 17.1)) - 6.5 * sheet.curlV;
@@ -481,7 +493,26 @@ export const createLine = ({ from, to, y, endY, unit, sag, load, eye }) => {
         pin.lean += pin.leanV * dt;
     };
 
+    // The line goes around: what has left on one side comes back on the other. loop: how
+    // long all of it is, in the middle of it are the ones that can be seen.
+    const goAround = () => {
+        const { loop, wide } = line;
+        if (!loop || time < line.hauledAt) return;
+        let went = false;
+        sheets.forEach((sheet) => {
+            if (sheet.falling || sheet.held) return;
+            const x = sheet.place + rope.u - wide / 2;
+            if (Math.abs(x) <= loop / 2) return;
+            sheet.place -= Math.sign(x) * loop;
+            sheet.goal -= Math.sign(x) * loop;
+            went = true;
+        });
+        if (went) sheets.sort((a, b) => b.place - a.place);
+    };
+
     const line = {
+        loop: 0,
+        wide: 0,
         sheets,
         pins,
         rope,
@@ -496,6 +527,7 @@ export const createLine = ({ from, to, y, endY, unit, sag, load, eye }) => {
         move(dt) {
             time += dt;
             moveRopeAlong(dt);
+            goAround();
             moveRope(dt);
             moveDents(dt);
             sheets.forEach((sheet) => (sheet.falling ? moveFalling(sheet, dt) : moveSheet(sheet, dt)));
@@ -520,6 +552,14 @@ export const createLine = ({ from, to, y, endY, unit, sag, load, eye }) => {
             });
         },
 
+        // Pulls it on to there, or lets it follow a finger.
+        turnTo(to, lasts) {
+            slide = { from: slid(), to, at: time, lasts };
+        },
+        followTo(to) {
+            slide = { from: to, to, at: time, lasts: 0 };
+        },
+
         // When it is there.
         get hauledAt() {
             return coming ? coming.at + coming.lasts : 0;
@@ -532,6 +572,7 @@ export const createLine = ({ from, to, y, endY, unit, sag, load, eye }) => {
         // Everything hangs where it belongs, and nothing moves.
         rest() {
             coming = null;
+            slide = { from: 0, to: 0, at: 0, lasts: 0 };
             dents = [];
             Object.assign(rope, { u: 0, v: 0, a: 0 });
             sheets.forEach((sheet) => {
@@ -605,7 +646,7 @@ export const createLine = ({ from, to, y, endY, unit, sag, load, eye }) => {
 
         // The fastest thing on the line, in px a second.
         get liveliness() {
-            let most = Math.max(Math.abs(rope.v), Math.abs(toGo() - rope.u) * 4);
+            let most = Math.max(Math.abs(rope.v), Math.abs(toGo() + slid() - rope.u) * 4);
             for (let i = 0; i < NODES; i += 1) most = Math.max(most, Math.abs(hv[i]));
             dents.forEach(({ speed }) => {
                 most = Math.max(most, Math.abs(speed));
@@ -624,7 +665,7 @@ export const createLine = ({ from, to, y, endY, unit, sag, load, eye }) => {
                     Math.abs(sheet.curlV) * 0.4,
                 );
             });
-            return time < line.hauledAt ? 1000 : most;
+            return time < Math.max(line.hauledAt, slide.at + slide.lasts) ? 1000 : most;
         },
     };
     return line;

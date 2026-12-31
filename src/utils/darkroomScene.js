@@ -24,6 +24,9 @@ const MOVE_LASTS = 0.9;
 const DEVELOP_WAIT = 0.1;
 const DEVELOP_NEXT = 0.12;
 const DEVELOP_LASTS = 2.4;
+// On a phone a print has no label, only an × at its upper right corner: its middle is so far
+// from both edges (px).
+const CORNER = 9;
 // How much of a print's white edge its label covers.
 const STUCK = 0.8;
 // The torn sides of a label (Store.css): how far down each corner is, every second one is
@@ -37,6 +40,19 @@ const LABEL_EDGE = [
 // label, as on a phone. The rest gets lines of its own below.
 const PER_LINE = 6;
 const LEAST_WIDE = 158;
+// A phone has a single line: with two prints on it upright, with four sideways. Upright the
+// second one comes once the timer has left. More than two lines there are nowhere: the rest hangs
+// further along on the same ones, and the lines are pulled on (turn). So long that takes.
+const LINES = 2;
+const COMES_LASTS = 1.15;
+// On a phone the timer leaves once the light is on (Store.css). So high is the receipt that
+// comes instead, and then the prints get the room.
+const SLIP = 98;
+const LEAVES_MS = 1150;
+const TURN_LASTS = [1.35, 2.2];
+// Beside the prints there is room for the arrows then.
+const ARROWS = 44;
+const ARROWS_WIDE = 62;
 // Labels that have to be narrower than this get smaller words, so that most names still
 // fit into one line with their price.
 const LABEL_WIDE = 220;
@@ -64,8 +80,9 @@ const seedOf = (id) => [...id].reduce((sum, letter) => (Math.imul(sum, 31) + let
 
 // The outside of a print whose paper covers size x size px: the picture with an even
 // white edge around it.
-const paperFor = ({ aspect }, size) => {
-    const edge = 0.047 * size;
+const EDGE = 0.047;
+const paperFor = ({ aspect, bare }, size) => {
+    const edge = bare ? 0 : EDGE * size;
     const b = edge * (1 + aspect);
     const height = (Math.sqrt(b * b + aspect * (size * size - 4 * edge * edge)) - b) / aspect;
     return { width: height * aspect + 2 * edge, height: height + 2 * edge, edge };
@@ -96,7 +113,7 @@ const mixUp = (all) => {
 
 // onOff: called when the timer's plug has to be pulled, offLasts seconds before the white
 // light comes on. Both are told whether the timer can be seen. onLight: called when it does.
-export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
+export const createDarkroom = (stage, { still, onOff, offLasts, onLight, onOpen }) => {
     const list = stage.querySelector('.darkroom-goods');
     const covers = [...stage.querySelectorAll('.darkroom-night, .darkroom-safe')];
     // the label of the print in somebody's hand is in here, above the canvas
@@ -112,6 +129,15 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
 
     let goods = [];
     let lines = [];
+    // Which of the pages can be seen, how many there are, how many things are on one, and
+    // how far the lines have been pulled along for it (px).
+    let page = 0;
+    let pages = 1;
+    let perPage = 1;
+    // With the light on: which row of an upright phone is the first one. It is the one that
+    // was seen then, so that it can stay where it is.
+    let first = 0;
+    let aim = 0;
     let room = null;
     let afterwards = null;
     let falls = [];
@@ -159,7 +185,8 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
         if (!started) return;
         fit();
         images.forEach((image, id) => {
-            if (image.complete && image.naturalWidth) paint.setPicture(id, image);
+            if (image.canvas) paint.setPicture(id, image.canvas);
+            else if (image.complete && image.naturalWidth) paint.setPicture(id, image);
         });
         wake();
     };
@@ -184,6 +211,7 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
             screen,
             low,
             narrow: width < 640 && screen > width,
+            phone: low || (width < 640 && screen > width),
             // Where every pixel counts the line starts right under the menu.
             top: low && menu.offsetHeight ? menu.offsetTop + menu.offsetHeight + 1 : head.offsetTop + head.offsetHeight,
             side: Math.max(width * 0.03, notch ? notch + 10 : 14),
@@ -195,16 +223,28 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
     const sagOf = (unit) => 34 * unit;
     const sumOf = (numbers) => numbers.reduce((sum, one) => sum + one, 0);
 
-    // First come, first hung: from left to right, then on the next line.
-    const rowsOf = ({ width, side, narrow, low }) => {
-        const least = narrow || low ? 12 : 22;
-        const space = width - 2 * side;
-        const most = clamp(Math.floor((space + least) / (LEAST_WIDE + least)), 2, PER_LINE);
+    const timerGone = () => light.on && !light.empty && !goods[0]?.note;
+
+    // First come, first hung: from left to right, then on the next line, then on the next page.
+    const rowsOf = (here) => {
+        const { width, narrow, phone } = here;
+        const least = phone ? 12 : 22;
+        const mostIn = (space) => (phone
+            ? (narrow ? 2 : 4)
+            : clamp(Math.floor((space + least) / (LEAST_WIDE + least)), 2, PER_LINE));
+        const atOnce = phone && (!narrow || !timerGone()) ? 1 : LINES;
+        if (goods.length > mostIn(width - 2 * here.side) * atOnce) {
+            here.side = Math.max(here.side, phone ? here.side + ARROWS - 14 : ARROWS_WIDE);
+        }
+        const space = width - 2 * here.side;
+        const most = mostIn(space);
         const inOrder = [...goods].reverse();
         const rows = [];
         // On a line the last one comes first: it hangs on the right and is in front.
         for (let i = 0; i < inOrder.length; i += most) rows.push(inOrder.slice(i, i + most).reverse());
-        return { rows, space, least };
+        const count = Math.min(atOnce, rows.length);
+        if (narrow && count > 1) rows.push(...rows.splice(0, first % rows.length));
+        return { rows, space, least, most, count };
     };
 
     // How far apart they are at least: the prints more than their labels, which may be
@@ -217,15 +257,18 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
     // The prints are as big as the window allows. Before they get too small the page gets
     // taller.
     const choose = () => {
-        const { width, screen, top, narrow, low } = room;
-        const { rows, space, least } = rowsOf(room);
+        const { width, screen, top, narrow, low, phone } = room;
+        const { rows, space, least, most, count } = rowsOf(room);
+        const onLine = (r) => rows.filter((_, i) => i % count === r);
+        const about = { rows, count, pages: Math.ceil(rows.length / count), perPage: most * count };
+        stage.toggleAttribute('data-phone', phone);
         const cell = (space - (rows[0].length - 1) * least) / rows[0].length;
-        stage.style.setProperty('--tape-most', `${Math.floor(Math.min(cell, 248))}px`);
+        stage.style.setProperty('--tape-most', `${Math.floor(phone ? Math.min(width / 2 - 6, 200) : Math.min(cell, 248))}px`);
         // Where the words of a label don't fit beside each other, they may take more lines.
         // (Attributes, because the classes are React's.)
         stage.removeAttribute('data-tight');
-        const tight = (cell < LABEL_WIDE && !narrow && !low)
-            || [...list.children].some((el) => el.scrollWidth > el.clientWidth + 1);
+        const tight = !phone && (cell < LABEL_WIDE
+            || [...list.children].some((el) => el.scrollWidth > el.clientWidth + 1));
         stage.toggleAttribute('data-tight', tight);
 
         // Nothing in the cart: one line of words on a strip of paper, in the middle.
@@ -234,19 +277,18 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
             const size = low ? 150 : (narrow ? 170 : 230);
             const unit = unitOf(size);
             const above = sagOf(unit) + 9 * pinSizeOf(unit) + labelOf(goods[0].id).offsetHeight / 2;
-            return { rows, size, starts: [screen / 2 - above], grown: false, height: screen };
+            return { ...about, size, starts: [screen / 2 - above], middle: 0, grown: false, height: screen };
         }
 
         const plan = (full) => {
             stage.toggleAttribute('data-full', full);
             const timer = stage.querySelector('.timer');
-            const foot = (timer ? stage.clientHeight - timer.offsetTop : 14) + 12;
-            // Below the words there will be one more line, except where it takes the place
-            // of another.
-            const later = light.on || low || full ? 0 : (narrow ? 17 : 20);
+            const foot = phone && timerGone()
+                ? SLIP + 10
+                : (timer ? stage.clientHeight - Math.min(timer.offsetTop, stage.querySelector('.keypad.is-apart')?.offsetTop ?? Infinity) : 14) + (phone ? 2 : 12);
             const labels = new Map(goods.map((good) => {
                 const el = labelOf(good.id);
-                return [good.id, { width: el?.offsetWidth || 0, height: (el?.offsetHeight || 0) + later }];
+                return [good.id, { width: (!phone && el?.offsetWidth) || 0, height: (!phone && el?.offsetHeight) || 0 }];
             }));
             const needs = (size) => Math.max(...rows.map((row) => {
                 const [papers, cells] = [
@@ -257,11 +299,11 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
             }));
             // From one line to the next: room for the clothespins, and what hangs there.
             const lead = (i) => (i ? (narrow || low ? 20 : 26) : (low ? 4 : 8));
-            const hangs = (size) => rows.map((row) => (
+            const hangs = (size) => Array.from({ length: count }, (_, r) => (
                 sagOf(unitOf(size)) + 9 * pinSizeOf(unitOf(size)) + (low ? 2 : 6)
-                + Math.max(...row.map((good) => {
+                + Math.max(...onLine(r).flat().map((good) => {
                     const { height, edge } = paperFor(good, size);
-                    return height - STUCK * edge + labels.get(good.id).height;
+                    return height + Math.max(0, labels.get(good.id).height - STUCK * edge);
                 }))
             ));
             const tall = (size) => sumOf(hangs(size).map((one, i) => one + lead(i)));
@@ -272,39 +314,49 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
             };
             const room_ = screen - top - foot;
             const wide = biggest(
-                Math.min(narrow ? 0.66 * width : 0.2 * width, 0.32 * Math.max(screen, 440)),
+                low ? 0.24 * width : Math.min(narrow ? 0.66 * width : 0.2 * width, 0.32 * Math.max(screen, 440)),
                 (size) => needs(size) <= space,
             );
             const fitting = biggest(wide, (size) => tall(size) <= room_);
-            const small = Math.min(wide, low ? 100 : (narrow ? 130 : 150));
+            const small = Math.min(wide, phone ? 58 : (low ? 100 : (narrow ? 130 : 150)));
             // A little less is fine. And once the page is taller it stays so for a while, or
             // its own scrollbar could make it change back and forth. If it has to be taller
             // anyway, the prints don't have to be small.
             const grown = fitting < small * (room.grown ? 0.97 : 0.93);
-            const size = grown ? Math.min(wide, low ? 100 : (narrow ? 146 : 188)) : fitting;
-            const count = rows.length;
+            const size = grown ? Math.min(wide, phone ? small : (low ? 100 : (narrow ? 146 : 188))) : fitting;
             const spare = grown ? 16 * (count + 1) : room_ - tall(size);
             const first = Math.min(100, spare * (count === 1 ? 0.6 : 1 / (count + 1)));
             const others = count > 1 ? Math.min(60, (spare - first) / count) : 0;
             const starts = [];
-            hangs(size).reduce((y, one, i) => {
+            const end = hangs(size).reduce((y, one, i) => {
                 starts.push(y + lead(i) + (i ? others : first));
                 return starts[i] + one;
             }, top);
             return {
-                rows, starts, size, grown,
+                ...about, starts, size, grown,
+                // above the lower rope, or beside the prints of the only one
+                middle: count > 1 ? starts[1] - 34 : (starts[0] + end) / 2,
                 cramped: size < 0.93 * wide,
                 height: grown ? Math.ceil(top + tall(size) + spare + foot) : screen,
             };
         };
-        const best = plan(rows.length > 1);
-        return best.cramped && rows.length === 1 && !narrow && !low ? plan(true) : best;
+        const best = plan(count > 1);
+        return best.cramped && count === 1 && !phone ? plan(true) : best;
+    };
+
+    // How many pages away one is. waits: the line still comes in from the left, and the others
+    // are behind those that will be seen.
+    const awayOf = (sheet, waits) => {
+        const away = sheet.page - page;
+        return waits && away > 0 ? away - pages : away;
     };
 
     // Side by side around the middle, with the same space between all of them.
-    const spread = (line) => {
+    const spread = (line, one, waits) => {
         const { width, side } = room;
-        const kept = line.sheets.filter((sheet) => !sheet.falling);
+        const kept = line.sheets.filter((sheet) => sheet.page === one);
+        if (!kept.length) return;
+        const beside = awayOf(kept[0], waits) * width;
         const cells = kept.map((sheet) => Math.max(sheet.width, sheet.labelWidth));
         const least = gapsOf(kept.map((sheet) => sheet.width), cells, line.unit, 0);
         const spare = width - 2 * side - sumOf(cells) - sumOf(least);
@@ -312,7 +364,7 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
         const gaps = least.map((gap) => gap + more);
         let right = (width + sumOf(cells) + sumOf(gaps)) / 2;
         cells.forEach((cell, i) => {
-            kept[i].goal = right - cell / 2;
+            kept[i].goal = right - cell / 2 + beside;
             right -= cell + (gaps[i] || 0);
         });
     };
@@ -334,7 +386,8 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
     // that isn't needed any more joins the one above it.
     let change = null;
     const mix = (a, b, part) => a + (b - a) * part;
-    const partOf = () => (now - change.since - MOVE_WAIT) / MOVE_LASTS;
+    const lastsNow = () => change.lasts || MOVE_LASTS;
+    const partOf = () => (now - change.since - MOVE_WAIT) / lastsNow();
     // How much of the way is still to go: 1 … 0.
     const leftNow = () => (change ? 1 - smooth(0, 1, partOf()) : 0);
 
@@ -364,7 +417,7 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
         if (!change) return;
         const part = partOf();
         const over = part >= 1;
-        const push = part <= 0 || over ? 0 : (12 * part - 6) / (MOVE_LASTS * MOVE_LASTS);
+        const push = part <= 0 || over ? 0 : (12 * part - 6) / (lastsNow() * lastsNow());
         lines.forEach((line) => {
             if (over) line.before = null;
             line.sheets.forEach((sheet) => {
@@ -402,15 +455,32 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
             stage.style.setProperty('--tall', plan.grown ? `${plan.height}px` : '0px');
             if (stage.clientWidth === room.width) break;
         }
+        const wasOn = page;
+        if (enter) {
+            page = 0;
+            first = 0;
+        } else if (!keep || plan.perPage !== perPage) page = Math.floor((page * perPage) / plan.perPage);
+        pages = plan.pages;
+        perPage = plan.perPage;
+        page = clamp(page, 0, pages - 1);
+        aim = 0;
+        swipe.id = null;
+        stage.toggleAttribute('data-paged', pages > 1);
+        stage.toggleAttribute('data-grown', plan.grown);
+        stage.style.setProperty('--arrows', `${Math.round(plan.middle)}px`);
         Object.assign(room, { height: plan.height, eyeX: room.width / 2, eyeY: plan.height * 0.42 });
+        // The timer has left, and there is room for a second line.
+        const second = keep && room.narrow && timerGone() && was.length === 1 && plan.starts.length === 2;
         const unit = unitOf(plan.size);
         const pinSize = pinSizeOf(unit);
         const beyond = 200 * unit;
         if (!keep && !enter) loose.replaceChildren();
         fit();
 
-        lines = plan.rows.map((row, r) => {
-            const y = plan.starts[r];
+        lines = plan.starts.map((y, r) => {
+            // The last page comes first, as the last one on each of them does.
+            const row = plan.rows.map((all, i) => all.map((good, n) => ({ good, n, line: i % plan.count, page: Math.floor(i / plan.count) })))
+                .filter(([one]) => one.line === r).reverse().flat();
             const line = createLine({
                 from: -beyond,
                 to: room.width + beyond,
@@ -418,15 +488,15 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
                 endY: y - 12 * unit,
                 unit,
                 sag: sagOf(unit),
-                load: Math.max(2.4, Math.min(row.length, 6)) * 1.1,
+                load: Math.max(2.4, Math.min(row.filter((one) => one.page === page).length, 6)) * 1.1,
                 eye: { x: room.eyeX, y: room.eyeY, far: EYE },
             });
             // Things that nobody has seen yet still wait. Those that are just coming in go on
             // from the same moment.
-            const sources = row.map(({ id }) => at.get(id)?.line).filter(Boolean);
+            const sources = row.map(({ good }) => at.get(good.id)?.line).filter(Boolean);
             const source = sources.find(({ awake }) => awake) || sources[0];
             const waits = enter || (source && !source.awake);
-            const goesOn = !waits && source?.hauledAt > 0
+            const goesOn = !waits && !(second && r) && source?.hauledAt > 0
                 && source.time < source.hauledAt + (keep ? 0 : SWINGS);
             Object.assign(line, {
                 pinSize,
@@ -437,8 +507,10 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
                 awake: !waits,
                 until: 0,
                 before: null,
+                loop: pages > 1 ? pages * room.width : 0,
+                wide: room.width,
             });
-            row.forEach((good, i) => {
+            row.forEach(({ good, n: i, page: one }) => {
                 const label = labelOf(good.id);
                 const paper = good.note
                     ? { width: label.offsetWidth, height: label.offsetHeight, edge: 0 }
@@ -455,22 +527,37 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
                 });
                 Object.assign(sheet, {
                     side,
+                    page: one,
                     note: good.note,
                     white: [paper.edge, paper.edge, paper.edge, paper.edge],
                     label,
-                    labelWidth: label?.offsetWidth || 0,
-                    labelShift: good.note ? '-50%' : `${-STUCK * paper.edge}px`,
-                    tilt: good.note ? 0 : (seedOf(good.id) % 100) / 33 - 1.5,
-                    order: r + i * plan.rows.length,
-                    shown: good.note ? 1 : shown.get(good.id) || 0,
+                    labelWidth: (!room.phone && label?.offsetWidth) || 0,
+                    corner: room.phone && !good.note,
+                    stuck: good.note ? 0 : STUCK * EDGE * plan.size,
+                    labelShift: good.note || room.phone ? '-50%' : `${-STUCK * EDGE * plan.size}px`,
+                    behind: good.behind || 0,
+                    tilt: good.note || room.phone ? 0 : (seedOf(good.id) % 100) / 33 - 1.5,
+                    order: r + i * plan.count,
+                    // (Those on the second line come in as finished prints.)
+                    shown: good.note || (second && r && paint.hasPicture(good.id)) ? 1 : shown.get(good.id) || 0,
                     from: null,
                     front: 0,
                 });
                 line.sheets.push(sheet);
             });
-            spread(line);
+            for (let one = 0; one < pages; one += 1) spread(line, one, waits || goesOn);
+            line.sheets.sort((a, b) => b.goal - a.goal);
             line.sheets.forEach((sheet) => {
                 sheet.place = sheet.goal;
+                // What nobody could see doesn't have to move: it is there, or comes from the side.
+                const old = at.get(sheet.id);
+                if (!old || !keep || (second && r)) return;
+                // (Half of it on both sides: what waits right beside the window can't be seen.)
+                if (Math.abs(old.seen.x - room.width / 2) < (room.width + old.seen.width) / 2 + 4) return;
+                const edge = sheet.width / 2 + 24;
+                const side = page < wasOn ? -edge : room.width + edge;
+                const from = sheet.page === page ? side : sheet.goal;
+                old.seen = { ...old.seen, x: from };
             });
             return line;
         });
@@ -478,11 +565,15 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
         // From the left, all the lines in the window as one: at the same time, at the same
         // speed. Only the line that says the cart is empty comes from the right.
         const bottom = window.innerHeight - stage.getBoundingClientRect().top;
-        const farOf = ({ sheets: [first] }) => (
-            (first.note ? room.width - first.goal : first.goal) + first.width / 2 + 40 + RUN_UP * plan.size
-        );
+        const farOf = ({ sheets }) => {
+            const first = sheets.find((sheet) => sheet.page === page);
+            // The last page may have nothing on the lower line.
+            if (!first) return 0;
+            return (first.note ? room.width - first.goal : first.goal) + first.width / 2 + 40 + RUN_UP * plan.size;
+        };
         // The empty clothespins leave with the rope as the new things come in on it.
-        const pins = enter ? was.flatMap((line) => line.pins.map((pin) => ({ ...pin, before: ropes.get(line) }))) : [];
+        const pins = enter ? was.flatMap((line) => line.pins.map((pin) => ({ ...pin, x: pin.x + line.rope.u, before: ropes.get(line) })))
+            .filter((pin) => pin.x > -60 && pin.x < room.width + 60) : [];
         // The last of them is gone before the words come into the picture.
         const [{ sheets: [note] }] = lines;
         const until = note.note ? room.width - note.goal + note.width / 2 + PINS_AHEAD : 0;
@@ -501,6 +592,11 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
                 }
                 for (let t = 0; goesOn && t < source.time; t += STEP) line.move(STEP);
                 if (goesOn) line.until = line.hauledAt;
+                return;
+            }
+            if (second && r) {
+                line.rest();
+                line.sheets.forEach((sheet, i) => { sheet.rollV = i % 2 ? -0.9 : 0.8; });
                 return;
             }
             // What stays on its line starts where it is.
@@ -582,7 +678,16 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
             if (!enter) show();
             return;
         }
+        // The second line comes up from below the window, where the timer went.
+        const comeIn = (line) => {
+            line.before = () => ({ y: room.height + 30, slope: 0 });
+            line.sheets.forEach((sheet) => { sheet.from = { ropeAt: line.before, x: 0, y: 0, grow: 1 }; });
+        };
         lines.forEach((line, r) => {
+            if (second && r) {
+                comeIn(line);
+                return;
+            }
             if (was[r]) line.before = lifted(ropes.get(was[r]));
             line.sheets.forEach((sheet) => {
                 const old = at.get(sheet.id);
@@ -603,6 +708,7 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
         });
         change = {
             since: change ? Math.max(change.since, now - MOVE_WAIT) : now,
+            lasts: second ? COMES_LASTS : MOVE_LASTS,
             leaving,
         };
         goOn();
@@ -610,11 +716,45 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
         show();
     };
 
+    // ---- pulling the lines along ----
+
+    // way: 1 the next ones, -1 those before.
+    const turn = (way) => {
+        if (pages < 2 || afterwards || !lines.length || lines.some((line) => line.time < line.hauledAt - 0.35)) return;
+        page = (((page + way) % pages) + pages) % pages;
+        aim -= way * room.width;
+        if (still) build(false);
+        else lines.forEach((line) => line.turnTo(aim, clamp(0.8 + (0.32 * room.width) / (390 * line.unit), ...TURN_LASTS) + 0.35 * (Math.abs(way) - 1)));
+        setNear(null);
+        wake();
+    };
+
+    // The label of the one under the mouse, or that was tapped, shows its ×. On a phone the
+    // label itself is only there then.
+    let near = null;
+    function setNear(id) {
+        if (near === id) return;
+        near = id;
+        [...list.children].forEach((el) => el.toggleAttribute('data-near', el.dataset.good === id));
+    }
+
     // ---- the pictures ----
 
     const isSeen = (sheet) => sheet.x > -sheet.width * 0.4 && sheet.x < room.width + sheet.width * 0.4;
 
     const fetchPicture = (good) => {
+        if (good.paint && !images.has(good.id)) {
+            // It is drawn here (contactSheet.js).
+            const own = {};
+            images.set(good.id, own);
+            good.paint().then((canvas_) => {
+                if (ended || images.get(good.id) !== own) return;
+                own.canvas = canvas_;
+                paint.setPicture(good.id, canvas_);
+                wake();
+            }, () => { own.failed = true; });
+            return;
+        }
         if (!good.src || images.has(good.id)) return;
         const image = new Image();
         images.set(good.id, image);
@@ -689,10 +829,11 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
     // place. seen: the same sheet as it is seen while it moves to another place.
     const tapeOn = (sheet, seen) => {
         const turn = turnOf(seen);
-        const v = sheet.note ? 0.5 : 1;
+        const u = sheet.corner ? 1 - CORNER / seen.width : 0.5;
+        const v = (sheet.corner && CORNER / seen.height) || (sheet.note ? 0.5 : 1);
         const E = 0.05;
-        const across = (bendAt(sheet, 0.5 + E, v) - bendAt(sheet, 0.5 - E, v)) / (2 * E * seen.width);
-        const down = (bendAt(sheet, 0.5, v) - bendAt(sheet, 0.5, v - E)) / (E * seen.height);
+        const across = (bendAt(sheet, u + E, v) - bendAt(sheet, u - E, v)) / (2 * E * seen.width);
+        const down = (bendAt(sheet, u, v) - bendAt(sheet, u, v - E)) / (E * seen.height);
         const put = (x, y, z) => [
             turn[0] * x + turn[3] * y + turn[6] * z,
             turn[1] * x + turn[4] * y + turn[7] * z,
@@ -705,7 +846,7 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
         const a = unitLong(put(1, 0, across));
         const b = unitLong(put(0, 1, down));
         const c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-        const p = put(-seen.clip, seen.hold + v * seen.height, bendAt(sheet, 0.5, v) + 1);
+        const p = put((u - 0.5) * seen.width - seen.clip, seen.hold + v * seen.height, bendAt(sheet, u, v) + 1);
         return [a, b, c, [p[0] + seen.x, p[1] + seen.y, p[2]]];
     };
 
@@ -790,7 +931,7 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
             const tape = tapeOn(sheet, one);
             hang(label, sheet, tape);
             if (sheet.falling) return;
-            if ((top || falling) && sheet !== top) one.hole = outlineOf(sheet, tape, sizes.get(label));
+            if ((top || falling) && sheet !== top && !sheet.corner) one.hole = outlineOf(sheet, tape, sizes.get(label));
             const layer = sheet === top ? '3' : (sheet.front ? '1' : '');
             if (label.style.zIndex !== layer) label.style.zIndex = layer;
         }));
@@ -900,6 +1041,10 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
         const box = stage.getBoundingClientRect();
         return [event.clientX - box.left, event.clientY - box.top];
     };
+    // A finger on a phone, or anywhere where there are more pages: it pulls the lines along.
+    const swipe = { id: null };
+    const swipes = (event) => pages > 1 && (event.pointerType === 'touch' || room.phone);
+
     const isControl = (target) => target.closest('a, button, input, .timer, .header-container');
 
     // How far a point is from a sheet's clip, across the paper and down along it.
@@ -934,6 +1079,10 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
         if (event.button || drag.id !== null || !lines.length || still || isControl(event.target)) return;
         const [x, y] = spotOf(event);
         const print = printAt(event.target, x, y);
+        if (swipes(event)) {
+            Object.assign(swipe, { id: event.pointerId, x, y, print, moved: '', far: 0, speed: 0, at: event.timeStamp });
+            return;
+        }
         if (print) Object.assign(drag, print, { id: event.pointerId, x, y, moved: false });
     };
 
@@ -946,6 +1095,22 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
 
     const onMove = (event) => {
         const [x, y] = spotOf(event);
+        if (event.pointerId === swipe.id) {
+            const [dx, dy] = [x - swipe.x, y - swipe.y];
+            if (!swipe.moved) {
+                if (Math.hypot(dx, dy) < 7) return;
+                swipe.moved = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+                stage.setPointerCapture?.(event.pointerId);
+            }
+            const far = swipe.moved === 'x' ? dx : 1.4 * dy;
+            const past = Math.max(1, event.timeStamp - swipe.at);
+            swipe.speed += ((far - swipe.far) / past - swipe.speed) * Math.min(1, past / 45);
+            Object.assign(swipe, { far, at: event.timeStamp });
+            const [most] = [room.width * 0.98];
+            lines.forEach((line) => line.followTo(aim + clamp(far, -most, most)));
+            wake();
+            return;
+        }
         if (event.pointerId === drag.id) {
             if (!drag.moved) {
                 // A finger that goes up or down moves the page.
@@ -961,7 +1126,18 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
             wake();
             return;
         }
-        if (event.pointerType !== 'mouse' || still) return;
+        if (event.pointerType !== 'mouse') return;
+        // Where its label is, the print under the mouse isn't blown about, or nobody would hit the ×.
+        let aimed = null;
+        if (!room?.phone && lines.length) {
+            const print = printAt(event.target, x, y);
+            setNear(print?.sheet.id || null);
+            if (print && (event.target.closest('[data-good]') || onPaper(print.sheet, print.across, print.down)[1] > 0.55)) aimed = print.sheet;
+            lines.forEach((line) => line.sheets.forEach((sheet) => {
+                sheet.quiet = sheet === aimed;
+            }));
+        }
+        if (still) return;
         const past = event.timeStamp - mouse.at;
         const [dx, dy] = [x - mouse.x, y - mouse.y];
         Object.assign(mouse, { x, y, at: event.timeStamp });
@@ -970,7 +1146,7 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
         const strong = clamp((speed - 0.25) / 1.4, 0, 1.2);
         if (!strong) return;
         lines.forEach((line) => line.sheets.forEach((sheet) => {
-            if (sheet.falling) return;
+            if (sheet.falling || sheet === aimed) return;
             const [across, down] = onPaper(sheet, ...fromClip(sheet, x, y));
             const away = Math.hypot(
                 Math.max(0, Math.abs(across) - 1) * sheet.width * 0.5,
@@ -982,21 +1158,89 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
         }));
     };
 
+    // The contact sheet: large, from where it hangs.
+    const open = (id) => {
+        const sheet = lines.flatMap((line) => line.sheets).find((one) => one.id === id);
+        if (!sheet) return;
+        const seen = seenSheet(sheet, leftNow());
+        const box = stage.getBoundingClientRect();
+        onOpen(id, {
+            x: box.left + seen.x,
+            y: box.top + seen.y + sheet.hold + sheet.height / 2,
+            width: sheet.width,
+            tilt: (-(sheet.roll + sheet.askew) * 180) / Math.PI,
+        });
+    };
+
+    const tapped = ({ line, sheet, across: a, down: d }) => {
+        if (goods.find(({ id }) => id === sheet.id)?.paint) {
+            open(sheet.id);
+            return;
+        }
+        const [across, down] = onPaper(sheet, a, d);
+        line.poke(sheet, clamp(across, -1, 1), clamp(down, 0, 1));
+    };
+
     const onUp = (event) => {
-        if (event.pointerId !== drag.id) return;
+        if (event.pointerId === swipe.id) {
+            swipe.id = null;
+            const { far, speed, moved, print, at } = swipe;
+            const fast = event.timeStamp - at < 90 ? speed : 0;
+            if (!moved) {
+                if (event.type !== 'pointercancel' && print) tapped(print);
+                else setNear(null);
+            } else if (Math.abs(far) > (moved === 'x' ? 0.24 * room.width : 70) || (Math.abs(fast) > 0.3 && fast * far > 0)) turn(-Math.sign(far));
+            else lines.forEach((line) => line.turnTo(aim, 0.6));
+            wake();
+            return;
+        }
+        if (event.pointerId !== drag.id) {
+            if (room?.phone && !isControl(event.target)) setNear(null);
+            return;
+        }
         const { line, sheet, moved } = drag;
         drag.id = null;
         if (moved) line.letGo(sheet);
         else if (event.type !== 'pointercancel') {
-            const [across, down] = onPaper(sheet, drag.across, drag.down);
-            line.poke(sheet, clamp(across, -1, 1), clamp(down, 0, 1));
+            tapped(drag);
         }
         wake();
     };
 
     // The browser moves the page to whatever the keyboard gets to. Sideways it must not.
-    const onFocus = () => {
+    const onFocus = (event) => {
         stage.scrollLeft = 0;
+        const id = event.target.closest('[data-good]')?.dataset.good;
+        const sheet = lines.flatMap((line) => line.sheets).find((one) => one.id === id);
+        if (sheet && sheet.page !== page) turn(sheet.page - page);
+    };
+
+    // A mouse wheel or two fingers: one page for each push, however long it goes on.
+    const wheel = { at: 0, since: 0, sum: 0, done: false };
+    const onWheel = (event) => {
+        if (pages < 2 || event.ctrlKey) return;
+        const { deltaX: x, deltaY: y } = event;
+        const sideways = Math.abs(x) > Math.abs(y);
+        // Where the page itself can be scrolled, up and down belongs to it.
+        if (!sideways && room.height > room.screen + 2) return;
+        event.preventDefault();
+        const t = event.timeStamp;
+        if (t - wheel.at > 160 || t - wheel.since > 1100) Object.assign(wheel, { since: t, sum: 0, done: false });
+        wheel.at = t;
+        wheel.sum += sideways ? x : y;
+        if (wheel.done || Math.abs(wheel.sum) < 24) return;
+        wheel.done = true;
+        turn(Math.sign(wheel.sum));
+    };
+
+    const onKey = ({ key, target, altKey, metaKey, ctrlKey }) => {
+        if (altKey || metaKey || ctrlKey || (target.closest?.('input') && target.value)) return;
+        if (key === 'ArrowRight') turn(1);
+        if (key === 'ArrowLeft') turn(-1);
+    };
+
+    const onLeave = () => {
+        if (!room?.phone) setNear(null);
     };
 
     const onScroll = () => {
@@ -1014,6 +1258,9 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
     stage.addEventListener('pointerup', onUp);
     stage.addEventListener('pointercancel', onUp);
     stage.addEventListener('focusin', onFocus);
+    stage.addEventListener('pointerleave', onLeave);
+    stage.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('keydown', onKey);
     window.addEventListener('scroll', onScroll, { passive: true });
     document.addEventListener('visibilitychange', onVisible);
 
@@ -1060,11 +1307,23 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
             const added = has.filter((id) => !had.includes(id));
             const gone = had.filter((id) => !has.includes(id));
             const fresh = gone.length === had.length;
+            // The same contact sheet with something else on it: drawn once more.
+            const other = next.filter(({ id, key }) => key && before.some((one) => one.id === id && one.key !== key));
+            other.forEach((good) => {
+                images.delete(good.id);
+                fetchPicture(good);
+            });
             gone.forEach((id) => {
                 images.delete(id);
                 shown.delete(id);
             });
-            if (!added.length && !gone.length) return;
+            if (!added.length && !gone.length) {
+                if (other.length) {
+                    build(false);
+                    wake();
+                }
+                return;
+            }
             if (light.empty && !goods[0].note) lightDown();
             // All at about the same time, in no order: neighbors not right after each other.
             const all = lines.flatMap((line) => line.sheets).filter((sheet) => !sheet.falling);
@@ -1073,7 +1332,7 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
             const waitOf = (sheet) => (lasts * (order.indexOf(sheet) + 0.8 * Math.random())) / all.length;
             lines.forEach((line) => [...line.sheets].forEach((sheet) => {
                 if (has.includes(sheet.id) || sheet.falling) return;
-                if (!sheet.took) sheet.label = null;
+                sheet.label = null;
                 if (!line.awake) forget(line, sheet);
                 else if (fresh && order.length > 1 && !still) falls.push({ line, sheet, at: now + 0.06 + waitOf(sheet) });
                 else fall(line, sheet);
@@ -1116,11 +1375,14 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
         take(id) {
             const sheet = lines.flatMap((line) => line.sheets).find((one) => one.id === id);
             if (!sheet?.label || still) return;
-            const edge = sheet.white[3];
+            if (sheet.corner) {
+                sheet.label = null;
+                return;
+            }
             const picture = drawLabel(sheet.label, 2 * Math.min(window.devicePixelRatio || 1, 2));
             paint.setTape(id, picture.canvas, {
                 left: (sheet.width - picture.width) / 2,
-                top: sheet.height - STUCK * edge,
+                top: sheet.height - sheet.stuck,
                 width: picture.width,
                 height: picture.height,
                 tilt: (sheet.tilt * Math.PI) / 180,
@@ -1129,9 +1391,22 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
             sheet.label = null;
         },
 
+        open,
+
         turnOn() {
             lightUp(false);
+            if (!room?.phone) return;
+            window.setTimeout(() => {
+                if (ended || !timerGone() || !room.phone) return;
+                if (room.narrow) [first, page] = [page, 0];
+                build(false, !still);
+                show();
+                wake();
+            }, still ? 0 : LEAVES_MS);
         },
+
+        // The next ones (1) or those before (-1).
+        turn,
 
         async start() {
             // The labels' width depends on the site's own type.
@@ -1155,6 +1430,9 @@ export const createDarkroom = (stage, { still, onOff, offLasts, onLight }) => {
             stage.removeEventListener('pointerup', onUp);
             stage.removeEventListener('pointercancel', onUp);
             stage.removeEventListener('focusin', onFocus);
+            stage.removeEventListener('pointerleave', onLeave);
+            stage.removeEventListener('wheel', onWheel);
+            window.removeEventListener('keydown', onKey);
             window.removeEventListener('scroll', onScroll);
             images.forEach((image) => {
                 image.onload = null;
