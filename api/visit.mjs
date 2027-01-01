@@ -2,7 +2,9 @@
 import { hasDatabase, run } from '../server/database.mjs';
 import { isOwn } from '../server/login.mjs';
 import { isFull, writeNote } from '../server/notes.mjs';
-import { answer, isBot, isItem, visitOf } from '../server/visitor.mjs';
+import {
+  answer, deviceOf, isBot, isItem, placeOf, visitOf,
+} from '../server/visitor.mjs';
 
 const MOST_LETTERS = 12000;
 const PAGES = ['Home', 'Portfolio', 'Photography', 'Design Work', 'Resume', 'Store'];
@@ -40,7 +42,14 @@ export async function POST(request) {
   const here = body.here ? [['ZADD', 'now', at, visitor]] : body.left ? [['ZREM', 'now', visitor]] : [];
   try {
     if (await isOwn(request)) return answer(200);
-    if (seen.length || did.length) await writeNote({ at, visitor, from, seen, did }, ...here);
+    if (seen.length || did.length || body.left) {
+      const note = {
+        at, visitor, from, place: placeOf(request), on: deviceOf(request), seen, did,
+      };
+      // Until when somebody was here.
+      if (body.left) note.left = 1;
+      await writeNote(note, ...here);
+    }
     else if (here.length) await run(...here);
     return answer(200);
   } catch (error) {

@@ -61,12 +61,18 @@ export const pastDays = async (first, last) => {
   if (!days.length) return {};
   const [kept] = await run(['MGET', ...days.map((day) => `sum:${day}`)]);
   const numbers = Object.fromEntries(days.map((day, i) => [day, kept[i] && JSON.parse(kept[i])]));
-  const open = days.filter((day) => !numbers[day]);
+  // Days that were counted before the visits were listed are counted again, while their notes
+  // are still there.
+  const open = days.filter((day) => !numbers[day]?.visits);
   for (let i = 0; i < open.length; i += AT_ONCE) {
     const some = open.slice(i, i + AT_ONCE);
     // eslint-disable-next-line no-await-in-loop
     const logs = await run(...some.map((day) => ['LRANGE', `log:${day}`, 0, -1]));
     some.forEach((day, n) => {
+      if (numbers[day] && !logs[n].length) {
+        numbers[day].visits = [];
+        return;
+      }
       const tally = createTally();
       logs[n].forEach((note) => tally.add(JSON.parse(note)));
       numbers[day] = tally.day;
@@ -88,7 +94,8 @@ export const pastMonths = async (months, since) => {
   const numbers = {};
   for (let i = 0; i < known.length; i += 1) {
     const month = known[i];
-    if (kept[i]) numbers[month] = JSON.parse(kept[i]);
+    const before = kept[i] && JSON.parse(kept[i]);
+    if (before?.visits) numbers[month] = before;
     else {
       const first = `${month}-01`;
       const last = daysAfter(`${daysAfter(first, 31).slice(0, 7)}-01`, -1);

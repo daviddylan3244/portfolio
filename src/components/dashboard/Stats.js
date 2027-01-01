@@ -3,6 +3,7 @@ import Ais from './Ais';
 import {
     Bars, Figures, Nothing, OverTime, Picks, Picture, Tick, useDash,
 } from './parts';
+import Visits from './Visits';
 import { nameOf, plural } from './words';
 
 const PHOTOS_SHOWN = [6, 6, 12];
@@ -86,6 +87,7 @@ function Stats() {
                     <Bars list={PAGES.filter((name) => pages[name]).map((name) => [name, pages[name]])} />
                 </div>
             </div>
+            <Visits />
             <Ais />
         </div>
     );

@@ -1,5 +1,5 @@
-// What a request says about who sent it. No name and no address is kept: a visitor is a
-// random word that the page makes up anew every day.
+// What a request says about who sent it. No name and no address is kept, only the city
+// and the sort of device: a visitor is a random word that the page makes up anew every day.
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { hasDatabase, run } from './database.mjs';
 import { aiOf } from '../src/utils/ais.mjs';

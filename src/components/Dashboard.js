@@ -10,6 +10,7 @@ import NewCode from './dashboard/NewCode';
 import People, { AllCodes, Person } from './dashboard/People';
 import Stats from './dashboard/Stats';
 import Thing from './dashboard/Thing';
+import { AllVisits, Visit } from './dashboard/Visits';
 import { YEAR, createNumbers } from './dashboard/numbers';
 import { DashContext, Nothing, PeriodPicks } from './dashboard/parts';
 import { useDashboard } from './dashboard/useDashboard';
@@ -24,6 +25,8 @@ const VIEWS = {
   files: [AllFiles, true],
   codes: [AllCodes, true],
   ais: [AllAis, true],
+  visits: [AllVisits, true],
+  visit: [Visit],
   thing: [Thing, true],
   person: [Person],
   new: [NewCode],

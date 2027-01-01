@@ -1589,6 +1589,33 @@ html:has(.dash) body {
     font-size: 12.5px;
 }
 
+/* what somebody did, and when */
+.dash .steps li {
+    display: grid;
+    grid-template-columns: 62px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0 10px;
+    min-height: 36px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--thin-line);
+}
+
+.dash .steps small {
+    display: block;
+    color: var(--dim);
+    font-size: 12.5px;
+    line-height: 1.35;
+    font-variant-numeric: tabular-nums;
+}
+
+.dash .steps img {
+    display: block;
+    width: 57px;
+    height: 38px;
+    object-fit: contain;
+    background: var(--mat);
+}
+
 .dash .cart li {
     display: flex;
     align-items: center;
@@ -1772,6 +1799,10 @@ html:has(.dash) body {
     grid-area: free;
 }
 
+.dash.is-wide .visits {
+    grid-area: visits;
+}
+
 .dash.is-wide .fold {
     grid-area: fold;
 }
@@ -1825,7 +1856,7 @@ html:has(.dash) body {
 }
 
 .dash.is-half .page.stats {
-    grid-template: "figures store" auto "photos photos" auto "time two" minmax(200px, auto) "fold fold" auto / minmax(0, 1.2fr) minmax(0, 1fr);
+    grid-template: "figures store" auto "photos photos" auto "time two" minmax(200px, auto) "visits visits" auto "fold fold" auto / minmax(0, 1.2fr) minmax(0, 1fr);
 }
 
 .dash.is-half .page.downloads {
@@ -1857,7 +1888,7 @@ html:has(.dash) body {
     border: 0;
 }
 
-.dash.is-half :is(.codes, .fold) .list {
+.dash.is-half :is(.codes, .visits, .fold) .list {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: 24px;
@@ -1947,7 +1978,7 @@ html:has(.dash) body {
 }
 
 .dash.is-full .page.stats {
-    grid-template: "figures store" auto "photos time" 1fr "photos two" auto "fold fold" auto / minmax(0, 2.05fr) minmax(0, 1fr);
+    grid-template: "figures store" auto "photos time" 1fr "photos two" auto "visits visits" auto "fold fold" auto / minmax(0, 2.05fr) minmax(0, 1fr);
 }
 
 .dash.is-full .photos {
@@ -1976,7 +2007,7 @@ html:has(.dash) body {
     height: clamp(220px, 100dvh - 520px, 460px);
 }
 
-.dash.is-full :is(.codes, .fold) .list {
+.dash.is-full :is(.codes, .visits, .fold) .list {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     column-gap: 36px;

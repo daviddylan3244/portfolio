@@ -128,6 +128,8 @@ export const createNumbers = (data) => {
         photos,
         codes: (period) => listed(period, 'codes'),
         files: (period) => listed(period, 'files'),
+        // Every visit, the newest first (server/tally.mjs).
+        visits: (period) => tallies(period).flatMap(({ visits = [] }) => visits).sort((one, other) => other.at - one.at),
         // The AIs that opened a page: how often which one opened what, and their last visits.
         ais: (period) => {
             const days = tallies(period);
